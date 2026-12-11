@@ -24,21 +24,27 @@ type bundlePreset struct {
 
 var (
 	optionTypesOnce sync.Once
-	optionTypes     map[string]string
+	optionTypes     map[string]pluginOption
 	bundleMu        sync.Mutex
 )
 
 var orcaHostTypes = map[string]string{"moonraker": "octoprint", "octoprint": "octoprint", "prusalink": "prusalink", "duet": "duet", "repetier": "repetier", "flashforge": "flashforge", "elegoolink": "elegoolink"}
 
-func (s *Server) pluginOptionTypes() map[string]string {
+// pluginOption is what the plugin host needs to answer config_value like Orca: every preset carries every option
+// of its kind, so keys a profile never sets read as the option's default.
+type pluginOption struct {
+	Type    string          `json:"type"`
+	Default json.RawMessage `json:"default,omitempty"`
+	Profile string          `json:"profile,omitempty"`
+}
+
+func (s *Server) pluginOptionTypes() map[string]pluginOption {
 	optionTypesOnce.Do(func() {
-		optionTypes = map[string]string{}
-		var defs map[string]struct {
-			Type string `json:"type"`
-		}
+		optionTypes = map[string]pluginOption{}
+		var defs map[string]pluginOption
 		if s.cfg.Options != nil && json.Unmarshal(s.cfg.Options.plain, &defs) == nil {
 			for k, d := range defs {
-				optionTypes[k] = d.Type
+				optionTypes[k] = d
 			}
 		}
 	})

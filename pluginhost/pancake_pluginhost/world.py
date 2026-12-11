@@ -1,3 +1,4 @@
+from collections import ChainMap
 import re
 
 from orca.host._presets import Preset, PresetBundle, PresetCollection, PresetType
@@ -47,9 +48,26 @@ def unescape_strings(text):
     return out
 
 
+PROFILE_KINDS = {"process": "process", "filament": "filament", "machine": "printer"}
+
+
 class Options:
     def __init__(self, types):
-        self.types = types or {}
+        types = types or {}
+        self.types = {k: v.get("type", "") if isinstance(v, dict) else v for k, v in types.items()}
+        self._raw = {k: v for k, v in types.items() if isinstance(v, dict)}
+        self._defaults = None
+
+    def defaults(self, kind):
+        """Orca-serialised defaults of every option of one preset kind (process, filament or printer)."""
+        if self._defaults is None:
+            out = {kind: {} for kind in PROFILE_KINDS.values()}
+            for k, v in self._raw.items():
+                bucket = out.get(PROFILE_KINDS.get(v.get("profile", "")))
+                if bucket is not None and "default" in v:
+                    bucket[k] = self.value(k, v["default"])
+            self._defaults = out
+        return self._defaults.get(kind, {})
 
     def is_vector(self, key):
         t = self.types.get(key, "")
@@ -91,10 +109,11 @@ CONNECTION_KEYS = ("print_host", "host_type", "printhost_apikey", "print_host_we
 
 
 class WorldView:
-    def __init__(self, data, catalog, options):
+    def __init__(self, data, catalog, options, user_files=None):
         self.data = data or {}
         self.catalog = catalog
         self.options = options
+        self.user_files = user_files or {}
         lib = self.data.get("library") or {}
         self.lib_printers = [p for p in lib.get("printers") or [] if not p.get("archived")]
         self.lib_filaments = [f for f in lib.get("filaments") or [] if not f.get("archived")]
@@ -111,6 +130,11 @@ class WorldView:
         self.process_ref = current.get("process") or ""
         self._build()
 
+    def _layer(self, kind, config):
+        """Like Orca, a preset answers every option of its kind; keys it never sets read as the default."""
+        defaults = self.options.defaults(kind)
+        return ChainMap(config, defaults) if defaults else config
+
     def variant_name(self, printer):
         for nozzle in printer.get("nozzles") or []:
             name = self.catalog.variant_by_id.get(nozzle.get("variant", ""))
@@ -121,6 +145,8 @@ class WorldView:
     def filament_name(self, record):
         if record.get("id") in self.bundle_of:
             bundle, name = self.bundle_of[record["id"]]
+            if bundle.startswith("user-"):
+                return name
             return f"_local/{bundle}/{name}"
         return record.get("name") or record.get("id", "")
 
@@ -131,7 +157,7 @@ class WorldView:
         cat = self.catalog
         self.variant = self.variant_name(self.printer) if self.printer else (cat.printer_order[0] if cat.printer_order else "")
         used = {self.variant_name(p) for p in self.lib_printers}
-        printers = [Preset(PresetType.Printer, n, e["config"], file=e["file"], is_system=True, is_visible=n in used) for n, e in ((n, cat.printers[n]) for n in cat.printer_order)]
+        printers = [Preset(PresetType.Printer, n, self._layer("printer", e["config"]), file=e["file"], is_system=True, is_visible=n in used) for n, e in ((n, cat.printers[n]) for n in cat.printer_order)]
         self.printer_ids = {}
         self.printer_names = {}
         for p in self.lib_printers:
@@ -144,13 +170,13 @@ class WorldView:
             for key in CONNECTION_KEYS:
                 if conn.get(key):
                     config[key] = str(conn[key])
-            printers.append(Preset(PresetType.Printer, p.get("name", ""), config, is_user=True, is_visible=True))
+            printers.append(Preset(PresetType.Printer, p.get("name", ""), self._layer("printer", config), is_user=True, is_visible=True))
             self.printer_ids[p.get("name", "")] = p.get("id")
             self.printer_names[p.get("id")] = p.get("name", "")
         selected_printer = self.printer.get("name", "") if self.printer else self.variant
         self.filament_ids = {}
         self.filament_names = {}
-        fil = [Preset(PresetType.Filament, n, e["config"], file=e["file"], is_system=True, is_compatible=cat.compatible(cat.filament_fits, n, self.variant)) for n, e in cat.filaments.items()]
+        fil = [Preset(PresetType.Filament, n, self._layer("filament", e["config"]), file=e["file"], is_system=True, is_compatible=cat.compatible(cat.filament_fits, n, self.variant)) for n, e in cat.filaments.items()]
         for f in self.lib_filaments:
             tuning = cat.tuning_for(f.get("product", ""), self.variant)
             base = cat.filaments.get(tuning, {}).get("config", {})
@@ -158,14 +184,15 @@ class WorldView:
             config = {**base, **self._values(f.get("settings"))}
             config["inherits"] = tuning
             config["filament_settings_id"] = name
-            bundle = self.bundle_of.get(f.get("id"), ("", ""))[0]
-            fil.append(Preset(PresetType.Filament, name, config, is_user=True, bundle_id=bundle))
+            bundle, source = self.bundle_of.get(f.get("id"), ("", ""))
+            path = self.user_files.get((bundle, source), "") if bundle.startswith("user-") else ""
+            fil.append(Preset(PresetType.Filament, name, self._layer("filament", config), file=path, is_user=True, bundle_id="" if bundle.startswith("user-") else bundle))
             self.filament_ids[name] = f.get("id")
             self.filament_names[f.get("id")] = name
         slots = (self.printer or {}).get("slots") or []
         self.slot_names = [self.filament_names.get(s.get("filament"), "") for s in slots]
         self.slot_colours = [s.get("colour") or "" for s in slots]
-        proc = [Preset(PresetType.Print, n, e["config"], file=e["file"], is_system=True, is_compatible=cat.compatible(cat.print_fits, n, self.variant)) for n, e in cat.prints.items()]
+        proc = [Preset(PresetType.Print, n, self._layer("process", e["config"]), file=e["file"], is_system=True, is_compatible=cat.compatible(cat.print_fits, n, self.variant)) for n, e in cat.prints.items()]
         self.process_names = {}
         for p in self.lib_processes:
             tuning = cat.tuning_for(p.get("product", ""), self.variant, "prints") if p.get("product") else ""
@@ -173,7 +200,7 @@ class WorldView:
             config = {**base, **self._values(p.get("values"))}
             config["inherits"] = tuning
             config["print_settings_id"] = p.get("name", "")
-            proc.append(Preset(PresetType.Print, p.get("name", ""), config, is_user=True))
+            proc.append(Preset(PresetType.Print, p.get("name", ""), self._layer("process", config), is_user=True))
             self.process_names[p.get("id")] = p.get("name", "")
         process = self.process_names.get(self.process_ref) or (self.process_ref if self.process_ref in cat.prints else "")
         if not process:
@@ -239,7 +266,8 @@ class WorldView:
         p = next((x for x in reversed(self.filaments) if x.name == name), None)
         if p is None:
             return ""
-        raw = p._config.get("default_filament_colour") or p._config.get("filament_colour") or ""
+        own = p._config.maps[0] if isinstance(p._config, ChainMap) else p._config
+        raw = own.get("default_filament_colour") or own.get("filament_colour") or ""
         parts = unescape_strings(raw) if raw else []
         value = parts[0] if parts else ""
         return value if re.fullmatch(r"#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?", value or "") else ""

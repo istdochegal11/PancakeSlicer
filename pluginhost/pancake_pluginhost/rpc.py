@@ -14,6 +14,16 @@ class RpcError(Exception):
     pass
 
 
+def jsonable(value):
+    if hasattr(value, "tolist"):
+        return value.tolist()
+    if hasattr(value, "item"):
+        return value.item()
+    if isinstance(value, (set, frozenset, tuple)):
+        return list(value)
+    return str(value)
+
+
 class Channel:
     def __init__(self, handlers, workers=32):
         self._handlers = handlers
@@ -35,7 +45,7 @@ class Channel:
         threading.Thread(target=self._read_loop, name="rpc-reader", daemon=True).start()
 
     def _send(self, message):
-        data = json.dumps(message, ensure_ascii=False, default=str, separators=(",", ":")).encode("utf-8") + b"\n"
+        data = json.dumps(message, ensure_ascii=False, default=jsonable, separators=(",", ":")).encode("utf-8") + b"\n"
         with self._write_lock:
             try:
                 view = memoryview(data)
@@ -50,37 +60,58 @@ class Channel:
     def notify(self, method, params=None):
         self._send({"method": method, "params": params or {}})
 
-    def request(self, method, params=None, timeout=60):
+    def request_future(self, method, params=None):
         rid = next(self._ids)
         fut = Future()
         with self._pending_lock:
             self._pending[rid] = fut
+        fut.add_done_callback(lambda _: self._forget(rid))
+        if self.closed.is_set():
+            fut.set_exception(RpcError("connection closed"))
+            return fut
         self._send({"id": rid, "method": method, "params": params or {}})
+        return fut
+
+    def _forget(self, rid):
+        with self._pending_lock:
+            self._pending.pop(rid, None)
+
+    def request(self, method, params=None, timeout=60):
+        fut = self.request_future(method, params)
         try:
             return fut.result(timeout)
-        finally:
-            with self._pending_lock:
-                self._pending.pop(rid, None)
+        except TimeoutError:
+            fut.cancel()
+            raise
 
     def _read_loop(self):
-        buf = b""
+        buf = bytearray()
         while True:
             try:
-                chunk = self._in.read(65536)
+                chunk = self._in.read(1 << 20)
             except OSError:
                 chunk = b""
             if not chunk:
                 break
+            # buf never holds a complete line here, so only the new chunk needs searching
+            nl = chunk.find(b"\n")
+            nl = -1 if nl < 0 else len(buf) + nl
             buf += chunk
-            while b"\n" in buf:
-                line, buf = buf.split(b"\n", 1)
+            while nl >= 0:
+                line = bytes(buf[:nl])
+                del buf[:nl + 1]
                 if line.strip():
                     self._dispatch(line)
+                nl = buf.find(b"\n")
         self.closed.set()
         with self._pending_lock:
-            for fut in self._pending.values():
-                if not fut.done():
+            pending = list(self._pending.values())
+        for fut in pending:
+            if not fut.done():
+                try:
                     fut.set_exception(RpcError("connection closed"))
+                except Exception:
+                    pass
 
     def _dispatch(self, line):
         try:
@@ -92,10 +123,13 @@ class Channel:
             with self._pending_lock:
                 fut = self._pending.get(msg.get("id"))
             if fut and not fut.done():
-                if "error" in msg:
-                    fut.set_exception(RpcError((msg.get("error") or {}).get("message", "error")))
-                else:
-                    fut.set_result(msg.get("result"))
+                try:
+                    if "error" in msg:
+                        fut.set_exception(RpcError((msg.get("error") or {}).get("message", "error")))
+                    else:
+                        fut.set_result(msg.get("result"))
+                except Exception:
+                    pass
             return
         method, params, rid = msg["method"], msg.get("params") or {}, msg.get("id")
         handler = self._handlers.get(method)

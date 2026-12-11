@@ -13,6 +13,8 @@ import zipfile
 import orca
 from orca import _runtime
 
+from . import deps
+
 PEP723 = re.compile(r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$")
 RESERVED = ("plugin_data", "_subscribed")
 
@@ -241,8 +243,12 @@ def safe_extract(wheel, target):
     os.replace(tmp, target)
 
 
-def _import(plugin):
+def _import(plugin, work_dir):
     before = set(sys.modules)
+    deps_dir = deps.ensure(plugin, work_dir)
+    if deps_dir and deps_dir not in sys.path:
+        sys.path.insert(0, deps_dir)
+        plugin.sys_paths.append(deps_dir)
     if plugin.kind == "py":
         folder = os.path.dirname(plugin.entry)
         modname = plugin.key
@@ -311,7 +317,7 @@ def _load_locked(plugin, backend):
             _runtime.pending_package.pop(key, None)
             _runtime.pending_capabilities.pop(key, None)
             _runtime.pending_permissions.pop(key, None)
-        _import(plugin)
+        _import(plugin, backend.paths.run)
         with _runtime.lock:
             package_cls = _runtime.pending_package.pop(key, None)
         if package_cls is None:
@@ -354,6 +360,8 @@ def _load_locked(plugin, backend):
         for cap in caps:
             if isinstance(cap, orca.pages.PagesPluginCapabilityBase):
                 backend.register_page(f"{key}::{cap.get_name()}", key, cap)
+            if isinstance(cap, orca.printer_agent.PrinterAgentBase) and plugin.enabled[cap.get_name()]:
+                backend.register_agent(key, cap)
         plugin.status = "Activated"
     except Exception:
         for cap in reversed(loaded):
@@ -373,3 +381,34 @@ def _load_locked(plugin, backend):
         _runtime.set_active_key("")
         _runtime.current_plugin.reset(token)
     return plugin
+
+
+def link_system_profiles(paths, profiles):
+    if not profiles or not os.path.isdir(profiles):
+        return 0
+    system = os.path.join(paths.orca, "system")
+    os.makedirs(system, exist_ok=True)
+    profiles = os.path.abspath(profiles)
+    wanted = {}
+    for name in sorted(os.listdir(profiles)):
+        full = os.path.join(profiles, name)
+        if name.endswith(".json") and not name.startswith(".") and os.path.isfile(full):
+            wanted[name] = full
+            if os.path.isdir(full[:-5]):
+                wanted[name[:-5]] = full[:-5]
+    for name in os.listdir(system):
+        link = os.path.join(system, name)
+        if os.path.islink(link) and name not in wanted and os.readlink(link).startswith(profiles + os.sep):
+            os.remove(link)
+    made = 0
+    for name, target in wanted.items():
+        link = os.path.join(system, name)
+        if os.path.islink(link):
+            if os.readlink(link) == target:
+                continue
+            os.remove(link)
+        elif os.path.exists(link):
+            continue
+        os.symlink(target, link)
+        made += 1
+    return made

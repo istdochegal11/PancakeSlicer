@@ -236,4 +236,4 @@ def request_permissions(fs_read=(), fs_readwrite=(), network_http=(), network_so
 for _enum in (PluginType, PluginResult, LifecycleEvent, LifecycleEvtCode):
     _runtime.export_values(globals(), _enum)
 
-from . import host, pages, script, slicing  # noqa: E402
+from . import host, pages, printer_agent, script, slicing  # noqa: E402

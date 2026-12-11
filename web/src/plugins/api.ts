@@ -79,7 +79,7 @@ export const surfaceEvent = (surface: string, kind: string, data: unknown) => se
 export const answerDialog = (id: string, answer: string) => send('POST', `/dialogs/${seg(id)}`, { answer });
 export const clickNotification = (id: string) => send<{ close?: boolean }>('POST', `/notifications/${seg(id)}/click`);
 export const cancelProgress = (id: string) => send('POST', `/progress/${seg(id)}/cancel`);
-export const reportContext = (context: { printer: string; process: string; plate: number; project: ProjectInfo }) => send('POST', '/context', context);
+export const reportContext = (context: { printer: string; process: string; plate: number; project: ProjectInfo; rev: number }) => send('POST', '/context', context);
 export const lifecycleEvent = (event: Lifecycle, ctx: LifecycleContext) => send('POST', '/event', { event, ctx });
 export const exportReply = (id: string, reply: { job: string } | { error: string }) => send('POST', `/project-export/${seg(id)}`, reply);
 export const readFile = (id: string) => request(`/files/${seg(id)}`, { credentials: 'same-origin' }).then((r) => r.blob());

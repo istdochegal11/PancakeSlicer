@@ -76,6 +76,7 @@ type pluginContext struct {
 	Process string        `json:"process"`
 	Plate   int           `json:"plate"`
 	Project pluginProject `json:"project"`
+	Rev     int64         `json:"rev"`
 }
 
 var (
@@ -475,6 +476,13 @@ func (h *pluginHost) updateContext(change func(*pluginContext) pluginContext) bo
 	h.current = c
 	h.ctxMu.Unlock()
 	if changed {
+		same, next := previous, c
+		same.Rev, next.Rev = 0, 0
+		if same == next {
+			b, _ := json.Marshal(map[string]int64{"rev": c.Rev})
+			_ = h.send(pluginMessage{Method: "context.rev", Params: b})
+			return true
+		}
 		h.wake()
 		if c.Printer != "" && previous.Printer != c.Printer {
 			h.fire("DeviceSelected", map[string]any{"device_id": c.Printer, "name": h.s.libraryName("printers", c.Printer), "previous_name": h.s.libraryName("printers", previous.Printer)})

@@ -14,13 +14,21 @@ export function projectInfo(s = getState()): api.ProjectInfo {
 }
 const projectContext = () => { const { id, name } = projectInfo(); return { id, name }; };
 
+let rev = 0, revKey: unknown[] = [];
+function revision(s: State) {
+  const key = [documentGeneration(), s.objects, s.projectPlates, s.plateIndex, s.printer, s.process, s.records, s.dirty, s.filamentEdits,
+    s.projectPresets, s.projectSlotValues, s.projectSlots, s.projectMaterials, s.projectName];
+  if (key.length !== revKey.length || key.some((v, i) => v !== revKey[i])) { rev++; revKey = key; }
+  return rev;
+}
+
 let reported = '', contextTimer = 0;
 export function reportContext(force = false) {
   clearTimeout(contextTimer);
   contextTimer = window.setTimeout(() => {
     const s = getState();
     const body = { printer: findProfile(s, 'machine', s.printer)?.id ?? s.printer, process: findProfile(s, 'process', s.process)?.id ?? s.process,
-      plate: Math.max(0, s.plateIndex - 1), project: projectInfo(s) };
+      plate: Math.max(0, s.plateIndex - 1), project: projectInfo(s), rev: revision(s) };
     const key = JSON.stringify(body);
     if (!force && key === reported) return;
     reported = key;
@@ -84,7 +92,8 @@ function diff(s: State) {
 
 function observe() {
   const s = getState();
-  if (s.printer !== last.printer || s.process !== last.process || s.records !== last.records || s.plateIndex !== last.plateIndex || s.projectName !== last.projectName) reportContext();
+  const before = rev;
+  if (revision(s) !== before) reportContext();
   if (switching) return;
   if (doc !== documentGeneration()) return baseline(s);
   if (s.objects !== last.objects || s.projectPlates !== last.projectPlates) diff(s);

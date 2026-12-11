@@ -46,6 +46,14 @@ class Host:
         self.backend = Backend(self.paths, self.catalog, self.ui, self.channel)
         _runtime.backend = self.backend
         shims.install(self.backend, os.path.join(self.paths.run, "bin"), os.path.join(self.paths.run, "open_url"))
+        shims.watch_downloads(self.backend, os.path.join(self.paths.root, "Downloads"))
+        try:
+            linked = loader.link_system_profiles(self.paths, os.environ.get("ORCA_PLUGINHOST_PROFILES", ""))
+            if linked:
+                log.info("linked %d vendor profile entries into %s", linked, os.path.join(self.paths.orca, "system"))
+        except OSError as exc:
+            log.warning("could not link the vendor profiles: %s", exc)
+        self.ready = threading.Event()
         self.plugins = []
         self.scripts = {}
         self._scripts_lock = threading.Lock()
@@ -75,7 +83,10 @@ class Host:
             "plugins.rescan": self.rescan,
             "plugins.unload": self.unload,
             "world.update": self.world_update,
+            "context.rev": self.context_rev,
             "clients": self.clients,
+            "agent.list": self.agent_list,
+            "agent.print": self.agent_print,
         }
 
     def _plugin(self, key):
@@ -125,6 +136,8 @@ class Host:
         return {"path": self._icon_path(params.get("page"))}
 
     def page_message(self, params):
+        if params.get("page") not in self.backend.pages:
+            self.ready.wait(60)
         self.backend.page_message(params.get("page"), params.get("data"))
         return {}
 
@@ -162,7 +175,7 @@ class Host:
         with self._scripts_lock:
             if ident in self.scripts:
                 raise RuntimeError(f"{name} is already running")
-            self.scripts[ident] = None
+            self.scripts[ident] = (None, None, cap)
         token = _runtime.current_plugin.set(key)
         try:
             result = cap.execute()
@@ -199,15 +212,20 @@ class Host:
         ident = (params.get("plugin"), params.get("capability"))
         with self._scripts_lock:
             entry = self.scripts.get(ident)
-            if not entry:
-                return {"cancelled": False}
-            loop, task, cap = entry
-            try:
-                loop.call_soon_threadsafe(task.cancel)
-            except RuntimeError:
-                return {"cancelled": False}
-        if hasattr(cap, "on_cancelled"):
-            threading.Thread(target=self.backend.safe_invoke, args=(ident[0], "on_cancelled", cap.on_cancelled), daemon=True).start()
+        if not entry:
+            return {"cancelled": False}
+        loop, task, cap = entry
+
+        def cancel():
+            if hasattr(cap, "on_cancelled"):
+                self.backend.safe_invoke(ident[0], "on_cancelled", cap.on_cancelled)
+            if loop is not None:
+                try:
+                    loop.call_soon_threadsafe(task.cancel)
+                except RuntimeError:
+                    pass
+
+        threading.Thread(target=cancel, name="script-cancel", daemon=True).start()
         return {"cancelled": True}
 
     def pipeline_run(self, params):
@@ -288,10 +306,15 @@ class Host:
         enabled = bool(params.get("enabled"))
         was = plugin.enabled.get(name, True)
         plugin.set_enabled(name, enabled)
+        agent = isinstance(cap, orca.printer_agent.PrinterAgentBase)
         if was and not enabled:
+            if agent:
+                self.backend.unregister_agent(plugin.key, name)
             self.ui.call(self.backend.safe_invoke, plugin.key, "on_unload", cap.on_unload, timeout=60)
         elif enabled and not was:
             self.ui.call(self.backend.safe_invoke, plugin.key, "on_load", cap.on_load, timeout=60)
+            if agent:
+                self.backend.register_agent(plugin.key, cap)
         self.backend.emit("plugins")
         return {}
 
@@ -339,6 +362,22 @@ class Host:
                     log.info("%s error: %s", plugin.key, plugin.error)
         self.backend.emit("plugins")
         self.channel.notify("host.ready", {})
+        self.ready.set()
+
+    def watch_user_presets(self, interval=3.0):
+        self.ready.wait()
+        while not self.channel.closed.is_set():
+            try:
+                self.backend.sync_user_presets()
+            except Exception:
+                log.exception("syncing user presets failed")
+            self.channel.closed.wait(interval)
+
+    def agent_list(self, params):
+        return self.backend.agent_list()
+
+    def agent_print(self, params):
+        return {"code": self.backend.agent_print(params.get("plugin"), params.get("capability"), params.get("params") or {})}
 
     def rescan(self, params):
         self.load_all()
@@ -359,6 +398,11 @@ class Host:
         return {}
 
     @inline
+    def context_rev(self, params):
+        self.backend.set_rev(params.get("rev"))
+        return {}
+
+    @inline
     def clients(self, params):
         self.backend.set_clients(params.get("count", 0))
         return {}
@@ -375,7 +419,11 @@ def main():
     host = Host(root, catalog_dir)
     host.channel.start()
     threading.Thread(target=host.load_all, name="plugin-loader", daemon=True).start()
-    host.channel.closed.wait()
+    threading.Thread(target=host.watch_user_presets, name="user-presets", daemon=True).start()
+    try:
+        host.ui.run(host.channel.closed)
+    except KeyboardInterrupt:
+        pass
     log.info("parent closed the connection; exiting")
     for plugin in list(host.backend.plugins.values()):
         loader.unload(plugin, host.backend)

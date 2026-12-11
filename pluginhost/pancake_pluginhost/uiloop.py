@@ -8,15 +8,21 @@ from concurrent.futures import Future
 class UiLoop:
     def __init__(self):
         self._queue = queue.Queue()
-        self._thread = threading.Thread(target=self._run, name="orca-ui", daemon=True)
-        self._thread.start()
+        self._thread = threading.main_thread()
 
     def is_ui_thread(self):
         return threading.current_thread() is self._thread
 
-    def _run(self):
+    def run(self, stop):
+        self._thread = threading.current_thread()
+        while not stop.is_set():
+            self._step(0.1)
         while True:
-            self._step(None)
+            try:
+                fut, _, _, _ = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            fut.cancel()
 
     def _step(self, timeout):
         try:

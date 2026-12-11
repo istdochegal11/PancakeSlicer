@@ -82,10 +82,28 @@ export async function addOffer(o: FileOffer) {
   const blob = await fetchOffer(o);
   if (blob) await (await import('../actions')).importFiles([new File([blob], o.name, { type: blob.type })]);
 }
+export async function runPluginScript(plugin: string, name: string) {
+  try {
+    const r = await api.runScript(plugin, name);
+    const ok = /^success/i.test(r.status);
+    toast(ok ? 'plugin_info' : 'plugin_warning', { plugin: pluginName(plugin), text: r.message || `${name}: ${r.status}` });
+  } catch (e) { failed(plugin)(e); }
+}
+
+export const isProjectOffer = (o: FileOffer) => o.kind === 'model' && /\.3mf$/i.test(o.name);
+export async function openOffer(o: FileOffer) {
+  const blob = await fetchOffer(o);
+  if (!blob) return;
+  const [actions, { importObjects }] = await Promise.all([import('../actions'), import('../plater/import-project')]);
+  if (!await actions.newProject(true)) return;
+  if (await importObjects(new File([blob], o.name, { type: blob.type }))) pluginEvent('ProjectOpened', { name: o.name.replace(/\.3mf$/i, '') });
+}
 function offerFile(o: FileOffer) {
   set((s) => ({ offers: [...s.offers.filter((x) => x.id !== o.id), o].slice(-20) }));
   const add = o.kind === 'model' ? { label: 'Add to plate', run: () => void addOffer(o) } : undefined;
-  toast('plugin_file_offer', { plugin: pluginName(o.plugin), name: o.name }, { action: { label: 'Download', urgent: true, run: () => void downloadOffer(o), extra: add } });
+  const action = isProjectOffer(o) ? { label: 'Open project', urgent: true, run: () => void openOffer(o), extra: add }
+    : { label: 'Download', urgent: true, run: () => void downloadOffer(o), extra: add };
+  toast('plugin_file_offer', { plugin: pluginName(o.plugin), name: o.name }, { action });
 }
 
 function closeSurface(id: string) {
@@ -108,12 +126,21 @@ export function cancelProgress(id: string) {
   void api.cancelProgress(id).catch(failed(''));
 }
 
+// Orca hands bridge messages to the plugin one after another; separate requests could overtake each other
+// (a large upload chunk followed by a small "done"), so each frame sends its next message only after the last one.
+const outbox = new Map<string, Promise<void>>();
+function sendInOrder(key: string, send: () => Promise<unknown>, onError: (e: unknown) => void) {
+  const run = (outbox.get(key) ?? Promise.resolve()).then(() => send().then(() => {}, onError));
+  outbox.set(key, run);
+  void run.then(() => { if (outbox.get(key) === run) outbox.delete(key); });
+}
+
 export function frameHandler(plugin: string, target: { page: string } | { surface: string }): FrameHandler {
   return (kind, data) => {
     if (kind === '__open_url') return offerUrl(data, plugin);
     if (kind === '__error') { console.warn(`[plugin ${plugin}]`, data); return addLog('error', plugin, String(data)); }
-    if ('page' in target) { if (kind === 'message') void api.pageMessage(target.page, data).catch(failed(plugin)); return; }
-    if (kind === 'message' || kind === 'submit' || kind === 'close') void api.surfaceEvent(target.surface, kind, data).catch(failed(plugin));
+    if ('page' in target) { if (kind === 'message') sendInOrder(`page:${target.page}`, () => api.pageMessage(target.page, data), failed(plugin)); return; }
+    if (kind === 'message' || kind === 'submit' || kind === 'close') sendInOrder(`surface:${target.surface}`, () => api.surfaceEvent(target.surface, kind, data), failed(plugin));
   };
 }
 

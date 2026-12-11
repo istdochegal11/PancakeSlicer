@@ -6,7 +6,7 @@ import { Modal, ModalBody, ModalFooter, ModalTitle } from '../components/Modal';
 import { cancelScript, failure, installPlugin, readConfig, removePlugin, rescan, runScript, saveConfig, setCapability, type Capability, type CapabilityConfig, type FileOffer, type Plugin, type ScriptResult } from './api';
 import { deliver, dropFrame, reply } from './bridge';
 import { FrameView } from './PluginFrame';
-import { addLog, addOffer, downloadOffer, offerUrl, pluginName, refresh, reloadPages, usePlugins } from './state';
+import { addLog, addOffer, downloadOffer, isProjectOffer, offerUrl, openOffer, pluginName, refresh, reloadPages, usePlugins } from './state';
 import './plugins.css';
 
 const PERMISSIONS: Record<string, string> = { fs_read: 'Read files', fs_readwrite: 'Read and write files', network_http: 'Web access', network_socket: 'Network connections', process: 'Run programs', threading: 'Background threads' };
@@ -141,6 +141,7 @@ function Offers({ close }: { close(): void }) {
       <span className="plugin-offer-name">{o.name}</span>
       <span className="plugin-dim">{joinParts([pluginName(o.plugin), fileSize(o.size), new Date(o.at).toLocaleTimeString()])}</span>
       <span className="plugin-cap-actions">
+        {isProjectOffer(o) && <button type="button" className="btn" onClick={() => { close(); void openOffer(o); }}>Open project</button>}
         {o.kind === 'model' && <button type="button" className="btn" onClick={() => { close(); void addOffer(o); }}>Add to plate</button>}
         <button type="button" className="btn" onClick={() => void downloadOffer(o)}>Download</button>
       </span>

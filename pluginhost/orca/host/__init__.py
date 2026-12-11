@@ -1,5 +1,6 @@
 from .. import _runtime
 from . import plugin, preset, ui
+from ._model import BoundingBox, Model, ModelInstance, ModelObject, ModelVolume, ModelVolumeType, Plater, TriangleMesh
 from ._presets import Preset, PresetBundle, PresetCollection, PresetType
 
 
@@ -20,7 +21,7 @@ def app_info():
 
 
 def gl_info():
-    return {"vendor": "", "renderer": "", "version": "", "glsl_version": "", "core_profile": False}
+    return None
 
 
 def selected_printer():

@@ -274,8 +274,16 @@ func (s *Server) pluginPageIcon(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
+// pluginMessageLimit bounds page and window messages. Orca's WebView bridge has no limit and plugins such as
+// Munch-3MF send dropped files as base64 chunks of 16 MB, so these get more room than other plugin requests.
+const pluginMessageLimit = 32 << 20
+
 func readPluginBody(w http.ResponseWriter, r *http.Request, v any) bool {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<20))
+	return readPluginBodyLimit(w, r, v, 4<<20)
+}
+
+func readPluginBodyLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err == nil && len(raw) > 0 {
 		err = json.Unmarshal(raw, v)
 	}
@@ -289,7 +297,7 @@ func readPluginBody(w http.ResponseWriter, r *http.Request, v any) bool {
 func (s *Server) pluginForward(method, pathKey, bodyKey string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]json.RawMessage
-		if !readPluginBody(w, r, &body) {
+		if !readPluginBodyLimit(w, r, &body, pluginMessageLimit) {
 			return
 		}
 		params := map[string]any{pathKey: r.PathValue(pathKey), bodyKey: body[bodyKey]}
@@ -304,7 +312,7 @@ func (s *Server) pluginSurfaceEvent(w http.ResponseWriter, r *http.Request) {
 		Kind string          `json:"kind"`
 		Data json.RawMessage `json:"data"`
 	}
-	if !readPluginBody(w, r, &body) {
+	if !readPluginBodyLimit(w, r, &body, pluginMessageLimit) {
 		return
 	}
 	if body.Kind != "message" && body.Kind != "submit" && body.Kind != "close" {

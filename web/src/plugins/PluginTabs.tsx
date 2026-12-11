@@ -4,7 +4,7 @@ import { Caret } from '../components/Caret';
 import { MenuButton, type MenuEntry } from '../components/Menu';
 import { setState, useStore } from '../state/store';
 import { pageIcon, type Page } from './api';
-import { openPluginPage, usePlugins } from './state';
+import { openPluginPage, runPluginScript, usePlugins } from './state';
 import './plugins.css';
 
 const VISIBLE = 5;
@@ -18,11 +18,14 @@ const pageItems = (pages: Page[], current: string | null): MenuEntry[] =>
   pages.map((p) => ({ label: p.name, icon: <PageIcon key={p.id} page={p} />, role: 'menuitemradio' as const, checked: p.id === current, action: () => openPluginPage(p.id) }));
 
 export function usePluginMenu(): MenuEntry[] {
-  const enabled = usePlugins((s) => s.enabled), pages = usePlugins((s) => s.pages), active = usePlugins((s) => s.active);
+  const enabled = usePlugins((s) => s.enabled), pages = usePlugins((s) => s.pages), active = usePlugins((s) => s.active), plugins = usePlugins((s) => s.plugins);
   const current = useStore((s) => s.tab === 'plugin') ? active : null;
   const phone = useTier() === 'phone';
   if (!enabled) return [];
-  return [...(phone && pages.length ? [{ label: 'Plugin pages', sub: pageItems(pages, current) }] : []), { label: 'Plugins…', action: () => setState({ appDialog: 'plugins' }) }];
+  const scripts: MenuEntry[] = plugins.filter((p) => p.status === 'Activated').flatMap((p) => p.capabilities.filter((c) => c.type === 'Script' && c.enabled)
+    .map((c) => ({ label: c.name, action: () => void runPluginScript(p.key, c.name) })));
+  return [...(phone && pages.length ? [{ label: 'Plugin pages', sub: pageItems(pages, current) }] : []),
+    ...(scripts.length ? [{ label: 'Plugin scripts', sub: scripts }] : []), { label: 'Plugins…', action: () => setState({ appDialog: 'plugins' }) }];
 }
 
 function useFit(pages: Page[]) {
