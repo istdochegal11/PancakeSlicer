@@ -245,7 +245,7 @@ export interface State {
   noticeLog: NoticeEntry[];
   toast: string | null;
   toastSeq: number;
-  toastAction: { label: string; run: () => void; msg?: string } | null;
+  toastAction: { label: string; run: () => void; msg?: string; urgent?: boolean } | null;
   toastKind: NoticeKind | null;
   toastStep: string | null;
   toastMs: number | null;

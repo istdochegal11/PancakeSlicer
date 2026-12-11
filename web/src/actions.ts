@@ -46,7 +46,7 @@ export async function init() {
     void import('./plater/wipeTower').then((m) => m.startWipeTower());
   }
   if (!api.mock) void import('./printers/connections').then((m) => m.followConnections());
-  if (!api.mock) void startPlugins();
+  if (!api.mock) startPlugins();
   await loadCatalog();
 }
 
@@ -624,6 +624,7 @@ export async function download() {
     if (!task.current()) return;
     task.fail(e);
     if ((e as ApiError).code === 'could_not_curve') toast('export_refused_curve', { detail: (e as ApiError).message });
+    else if ((e as ApiError).code === 'plugin_post_process_failed') toast('export_refused_plugin', { detail: (e as ApiError).message });
     else toast('export_failed', { detail: e instanceof Error ? e.message : e });
     return;
   }

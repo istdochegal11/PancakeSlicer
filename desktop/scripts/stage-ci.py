@@ -218,7 +218,7 @@ def main():
     image = args.image or f'pancakeslicer:{revision[:10]}'
     if args.os == 'linux' and not args.native:
         (build / '.dockerignore').write_text(f'**\n!{engine.name}/\n!{engine.name}/**\n!web/\n!web/**\n')
-        run('docker', 'build', '--file', ROOT / 'server/Dockerfile', '--build-arg', f'ENGINE={engine.name}', '--tag', image, build)
+        run('docker', 'build', '--file', ROOT / 'server/Dockerfile', '--build-context', f'pluginhost={ROOT / "pluginhost"}', '--build-arg', f'ENGINE={engine.name}', '--tag', image, build)
         command_prefix = ['docker', 'run', '--rm', '--network', 'none', '--memory', '2g', '--memory-swap', '2g', '--cpus', '1', '--user', f'{os.getuid()}:{os.getgid()}',
                           '--mount', f'type=bind,src={engine},dst={engine},readonly',
                           '--mount', f'type=bind,src={qualification},dst={qualification}',
@@ -255,7 +255,7 @@ def main():
         if args.native:
             print(f'Staged {revision}: {count} resources for linux/{args.arch}')
             return
-        run('docker', 'build', '--file', ROOT / 'server/Dockerfile', '--build-arg', f'ENGINE={engine.name}', '--tag', image, build)
+        run('docker', 'build', '--file', ROOT / 'server/Dockerfile', '--build-context', f'pluginhost={ROOT / "pluginhost"}', '--build-arg', f'ENGINE={engine.name}', '--tag', image, build)
         print(f'Self-hosted image: {image}')
         return
     if args.os == 'mac':

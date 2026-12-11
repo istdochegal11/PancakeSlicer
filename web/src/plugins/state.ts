@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { DEMO } from '../demo/config';
+import { subscribeAccess } from '../api/access';
 import { findProfile } from '../profiles/identity';
 import { getState, setState, subscribeStore, toast, type State } from '../state/store';
 import * as api from './api';
@@ -59,7 +60,7 @@ export function offerUrl(url: unknown, plugin: string) {
   let target: URL;
   try { target = new URL(String(url)); } catch { return addLog('warning', plugin, `Ignored invalid URL ${String(url)}`); }
   if (target.protocol !== 'http:' && target.protocol !== 'https:') return addLog('warning', plugin, `Ignored URL ${target.href}`);
-  toast('plugin_open_url', { plugin: pluginName(plugin), url: target.href }, { action: { label: 'Open', run: () => void window.open(target.href, '_blank', 'noopener,noreferrer') } });
+  toast('plugin_open_url', { plugin: pluginName(plugin), url: target.href }, { action: { label: 'Open', urgent: true, run: () => void window.open(target.href, '_blank', 'noopener,noreferrer') } });
 }
 
 function closeSurface(id: string) {
@@ -69,9 +70,13 @@ function closeSurface(id: string) {
 export function requestClose(surface: Surface) {
   void api.surfaceEvent(surface.id, 'close', null).catch((e) => { failed(surface.plugin)(e); closeSurface(surface.id); });
 }
+const closedDialogs = new Set<string>();
 export function answer(box: MessageBox, value: string) {
   set((s) => ({ dialogs: s.dialogs.filter((d) => d.id !== box.id) }));
-  void api.answerDialog(box.id, value).catch(failed(box.plugin));
+  void api.answerDialog(box.id, value).catch((e: unknown) => {
+    failed(box.plugin)(e);
+    if (!closedDialogs.has(box.id)) set((s) => ({ dialogs: [box, ...s.dialogs.filter((d) => d.id !== box.id)] }));
+  });
 }
 export function cancelProgress(id: string) {
   set((s) => ({ progress: s.progress.map((p) => p.id === id ? { ...p, canceling: true } : p) }));
@@ -100,15 +105,14 @@ const levelCode = (level: string) => /error/i.test(level) ? 'plugin_error' : /wa
 function receive(e: PluginEvent) {
   switch (e.kind) {
     case 'hello': {
-      void refresh().catch(() => {});
+      if (fresh) fresh = false; else void refresh().catch(() => {});
       reportContext(true);
       const listed = e.surfaces ?? [];
       for (const s of state.surfaces) if (!listed.some((x) => x.id === s.id)) dropFrame(`surface:${s.id}`);
-      return set((s) => ({ surfaces: listed.map((x) => ({ ...x, shown: s.surfaces.find((o) => o.id === x.id)?.shown ?? true })),
-        dialogs: e.dialogs ?? [], progress: e.progress ?? [] }));
+      return set({ surfaces: listed.map((x) => ({ ...x, shown: !x.hidden })), dialogs: e.dialogs ?? [], progress: e.progress ?? [] });
     }
     case 'page_post': return deliver(`page:${e.page}`, e.data);
-    case 'surface_open': return set((s) => ({ surfaces: [...s.surfaces.filter((x) => x.id !== e.surface.id), { ...e.surface, shown: true }] }));
+    case 'surface_open': return set((s) => ({ surfaces: [...s.surfaces.filter((x) => x.id !== e.surface.id), { ...e.surface, shown: !e.surface.hidden }] }));
     case 'surface_post': return deliver(`surface:${e.surface}`, e.data);
     case 'surface_close': return closeSurface(e.surface);
     case 'surface_show': return set((s) => ({ surfaces: s.surfaces.map((x) => x.id === e.surface ? { ...x, shown: e.show } : x) }));
@@ -116,9 +120,9 @@ function receive(e: PluginEvent) {
       const box: MessageBox = { id: e.id, text: e.text, title: e.title, buttons: e.buttons ?? ['ok'], icon: e.icon, plugin: e.plugin };
       return set((s) => ({ dialogs: [...s.dialogs.filter((d) => d.id !== box.id), box] }));
     }
-    case 'dialog_closed': return set((s) => ({ dialogs: s.dialogs.filter((d) => d.id !== e.id) }));
+    case 'dialog_closed': closedDialogs.add(e.id); return set((s) => ({ dialogs: s.dialogs.filter((d) => d.id !== e.id) }));
     case 'notification': {
-      const click = e.hyper_text && e.clickable ? { action: { label: e.hyper_text, run: () => clickNotification(e.id, e.plugin) } } : undefined;
+      const click = e.hyper_text && e.clickable ? { action: { label: e.hyper_text, urgent: true, run: () => clickNotification(e.id, e.plugin) } } : undefined;
       return toast(levelCode(e.level) as 'plugin_info', { plugin: pluginName(e.plugin), text: e.hyper_text && !e.clickable ? `${e.text} ${e.hyper_text}` : e.text }, click);
     }
     case 'progress': {
@@ -169,19 +173,9 @@ function reportContext(force = false) {
   }, force ? 0 : 400);
 }
 
-let started = false;
-export async function startPlugins() {
-  if (started || DEMO) return;
-  started = true;
-  for (let wait = 2000; ; wait = Math.min(wait * 2, 30_000)) {
-    try { await refresh(); break; }
-    catch (e) {
-      const status = (e as { status?: number }).status ?? 0;
-      if (status >= 400 && status < 500) return;
-      await new Promise((resolve) => setTimeout(resolve, wait));
-    }
-  }
-  if (!state.enabled) return;
+let fresh = false;
+function begin() {
+  fresh = true;
   connect();
   window.addEventListener('pageshow', (e) => { if (e.persisted) connect(); });
   window.addEventListener('online', () => { if (!source) connect(); });
@@ -192,5 +186,32 @@ export async function startPlugins() {
     last = s;
     reportContext();
   });
-  reportContext(true);
+}
+
+let phase: 'idle' | 'loading' | 'waiting' | 'done' = 'idle', wait = 2000, retryTimer = 0;
+async function load() {
+  if (phase === 'loading' || phase === 'done') return;
+  phase = 'loading';
+  clearTimeout(retryTimer);
+  try {
+    await refresh();
+  } catch (e) {
+    const status = (e as { status?: number }).status ?? 0;
+    phase = status === 404 ? 'done' : 'waiting';
+    if (status !== 401 && status !== 403 && status !== 404) retryTimer = window.setTimeout(load, wait = Math.min(wait * 2, 30_000));
+    return;
+  }
+  phase = 'done';
+  if (state.enabled) begin();
+}
+
+let started = false;
+export function startPlugins() {
+  if (started || DEMO) return;
+  started = true;
+  const retry = () => { if (phase === 'waiting') void load(); };
+  subscribeAccess(retry);
+  window.addEventListener('online', retry);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') retry(); });
+  void load();
 }

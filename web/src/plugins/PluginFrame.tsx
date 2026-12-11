@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { readHtml } from './api';
-import { attachFrame, type FrameHandler } from './bridge';
+import { attachFrame, frameLoaded, type FrameHandler } from './bridge';
 
 export function FrameView({ frameKey, html, title, onEvent }: { frameKey: string; html: { text: string; n: number }; title: string; onEvent: FrameHandler }) {
   const ref = useRef<HTMLIFrameElement>(null), handler = useRef(onEvent);
   handler.current = onEvent;
   useLayoutEffect(() => ref.current ? attachFrame(frameKey, ref.current, (kind, data, id) => handler.current(kind, data, id)) : undefined, [frameKey, html.n]);
-  return <iframe key={html.n} ref={ref} className="plugin-iframe" title={title} sandbox="allow-scripts allow-forms allow-popups" referrerPolicy="no-referrer" srcDoc={html.text} />;
+  return <iframe key={html.n} ref={ref} className="plugin-iframe" title={title} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" srcDoc={html.text}
+    onLoad={(e) => frameLoaded(frameKey, e.currentTarget)} />;
 }
 
 export function PluginFrame({ frameKey, path, title, reload = 0, onEvent }: { frameKey: string; path: string; title: string; reload?: number; onEvent: FrameHandler }) {

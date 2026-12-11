@@ -20,7 +20,7 @@ let openModals = 0;
 const modalListeners = new Set<() => void>();
 const countModal = (d: number) => { openModals += d; modalListeners.forEach((l) => l()); };
 export const useModalCount = () => useSyncExternalStore((l) => { modalListeners.add(l); return () => void modalListeners.delete(l); }, () => openModals);
-function Counted() { useEffect(() => { countModal(1); return () => countModal(-1); }, []); return null; }
+export function Counted() { useEffect(() => { countModal(1); return () => countModal(-1); }, []); return null; }
 const inTopLayer = (e: Event) => !!(e.target as Element | null)?.closest?.('.top-layer');
 
 export function Modal({ label, onClose, className = '', size = 'window', alert = false, backdropClose = false, returnFocus, onEscapeKeyDown, children }: {

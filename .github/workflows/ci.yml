@@ -59,7 +59,7 @@ jobs:
               - 'engine/**'
               - '!**/*.md'
             pipeline:
-              - '{.github/workflows/{ci,release*}.yml,.github/scripts/build/**,desktop/scripts/{stage-ci,bundle-native-notices,compact-profiles}.py,deploy/Dockerfile,deploy/test.sh,server/Dockerfile}'
+              - '{.github/workflows/{ci,release*}.yml,.github/scripts/build/**,desktop/scripts/{stage-ci,bundle-native-notices,compact-profiles}.py,deploy/Dockerfile,deploy/test.sh,server/Dockerfile,pluginhost/**}'
 
   web:
     name: Web (tsc + build)

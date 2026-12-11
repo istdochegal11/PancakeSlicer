@@ -4,7 +4,7 @@ import { bedArea, canExport, exportFilename, slice } from '../actions';
 import { arrange, nextFreeSpot } from './geometry';
 import { promptDialog } from '../components/Ask';
 import { hasPrintableObjects } from '../slice-input';
-import { responseError } from '../api/access';
+import { responseError, type ApiError } from '../api/access';
 
 export const OBJECT_DRAG = 'application/x-orca-object';
 
@@ -227,6 +227,7 @@ export async function exportAll() {
     a.href = href; a.download = `${name}.zip`; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(href), 60000);
   } catch (e) {
-    toast('export_failed', { detail: e instanceof Error ? e.message : e });
+    if ((e as ApiError).code === 'plugin_post_process_failed') toast('export_refused_plugin', { detail: (e as ApiError).message });
+    else toast('export_failed', { detail: e instanceof Error ? e.message : e });
   }
 }

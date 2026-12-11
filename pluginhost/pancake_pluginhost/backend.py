@@ -406,7 +406,7 @@ class Backend:
             if slot < 1 or slot > count:
                 raise IndexError(f"Filament slot {slot} is out of range; slot numbers are 1-based and this printer has {count} filament slot(s)")
             target = view.slot_names[slot - 1]
-            if name and name == target and not view.slot_colours[slot - 1] and view.default_colour(name):
+            if name and name == target and not view.slot_colours[slot - 1] and view.default_colour(name) and view.filament_ref(name):
                 self.channel.request("library.assign_slot", {"printer": view.printer["id"], "slot": slot, "filament": view.filament_ref(name), "colour": view.default_colour(name)}, timeout=60)
                 self.refresh_world()
             if name and name != target:

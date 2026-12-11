@@ -20,7 +20,7 @@ export function Toast() {
   const msg = toast;
   const [held, setHeld] = useState(false);
   const overDialog = useModalCount() > 0;
-  const waiting = overDialog && !!toast && kind !== 'error' && action?.label !== 'Undo';
+  const waiting = overDialog && !!toast && kind !== 'error' && action?.label !== 'Undo' && !action?.urgent;
   useEffect(() => {
     if (!toast || held || waiting) return;
     const t = setTimeout(() => setState((s) => (s.toast === toast ? { toast: null } : {})), ms ?? 3500);
@@ -67,10 +67,11 @@ export function useNoticeLane(msg: ReactNode): Element | null {
   const tab = useStore((s) => s.tab);
   const dialogOpen = useStore((s) => !!(s.dialog || s.appDialog || s.flushDialog || s.calibDialog || s.sessionDialog || s.presetUx));
   const loading = useStore((s) => !!s.loading);
+  const modalOpen = useModalCount() > 0;
   const [lane, setLane] = useState<Element | null>(null);
   useEffect(() => {
-    setLane(msg && (tab === 'prepare' || tab === 'preview') && !dialogOpen && !loading ? document.querySelector('.canvas-area .notifications') : null);
-  }, [msg, tab, dialogOpen, loading]);
+    setLane(msg && (tab === 'prepare' || tab === 'preview') && !dialogOpen && !modalOpen && !loading ? document.querySelector('.canvas-area .notifications') : null);
+  }, [msg, tab, dialogOpen, modalOpen, loading]);
   return lane;
 }
 

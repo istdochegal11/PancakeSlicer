@@ -58,6 +58,8 @@
       send('__open_url', a.href);
     }
   }, true);
+  window.addEventListener('pagehide', function () { send('__leaving', null); });
+  window.addEventListener('beforeunload', function () { send('__leaving', null); });
   if (document.readyState === 'complete') send('__ready', null);
   else window.addEventListener('load', function () { send('__ready', null); });
 })();

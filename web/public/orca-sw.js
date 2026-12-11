@@ -6,7 +6,7 @@
 //
 // Kill switch: open the app with ?sw=off (or set localStorage orca.sw = 'off'); src/sw.ts then
 // unregisters the worker and deletes its caches. Bumping VERSION drops every older cache on activate.
-const VERSION = 1;
+const VERSION = 2;
 const CACHE = `orca-immutable-v${VERSION}`;
 const MAX_ENTRIES = 48;
 const IMMUTABLE = [/^\/api\/jobs\/[^/]+\/(?:moves|download)$/, /^\/api\/project-thumbnails\/[^/]+$/];

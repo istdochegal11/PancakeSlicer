@@ -162,6 +162,7 @@ export const NOTICES = {
   export_stale_slice: { kind: 'info', text: () => `You've made changes since the last slice—slice the plate again to update the toolpaths.` },
   export_not_sliced: { kind: 'info', text: () => `Slice the plate first before continuing.` },
   export_refused_curve: { kind: 'error', text: (p: { detail: Param }) => `${p.detail}` },
+  export_refused_plugin: { kind: 'error', text: (p: { detail: Param }) => `${p.detail}` },
   profiles_imported: { kind: 'success', text: (p: { profiles: Param; connections: Param; problems: Param }) => [`Imported ${p.profiles} profile${p.profiles === 1 ? '' : 's'}`, ...(p.connections ? [`${p.connections} printer connection${Number(p.connections) > 1 ? 's' : ''}`] : []), ...(p.problems ? [`${p.problems}`] : [])].join('\n') },
   import_invalid: { kind: 'error', text: (p: { note: Param }) => `Skipped: ${p.note}` },
   import_repeat: { kind: 'info', text: (p: { note: Param }) => `Skipped: ${p.note}` },

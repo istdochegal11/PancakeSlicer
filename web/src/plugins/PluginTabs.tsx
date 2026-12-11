@@ -15,7 +15,7 @@ function PageIcon({ page }: { page: Page }) {
 }
 
 const pageItems = (pages: Page[], current: string | null): MenuEntry[] =>
-  pages.map((p) => ({ label: p.name, icon: <PageIcon page={p} />, role: 'menuitemradio' as const, checked: p.id === current, action: () => openPluginPage(p.id) }));
+  pages.map((p) => ({ label: p.name, icon: <PageIcon key={p.id} page={p} />, role: 'menuitemradio' as const, checked: p.id === current, action: () => openPluginPage(p.id) }));
 
 export function usePluginMenu(): MenuEntry[] {
   const enabled = usePlugins((s) => s.enabled), pages = usePlugins((s) => s.pages), active = usePlugins((s) => s.active);
@@ -26,13 +26,20 @@ export function usePluginMenu(): MenuEntry[] {
 }
 
 function useFit(pages: Page[]) {
-  const [width, setWidth] = useState(innerWidth);
-  useEffect(() => { const resize = () => setWidth(innerWidth); window.addEventListener('resize', resize); return () => window.removeEventListener('resize', resize); }, []);
-  const [fit, setFit] = useState({ pages, width, n: VISIBLE });
-  const n = fit.pages === pages && fit.width === width ? fit.n : VISIBLE;
+  const [epoch, setEpoch] = useState(0);
+  useEffect(() => {
+    const bar = document.querySelector<HTMLElement>('.compact-topbar');
+    if (!bar) return;
+    const observer = new ResizeObserver(() => setEpoch((n) => n + 1));
+    for (const el of [bar, ...bar.querySelectorAll<HTMLElement>('.topbar-project-context, .tabbar-actions')]) observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const [fit, setFit] = useState({ pages, epoch, n: VISIBLE });
+  const n = fit.pages === pages && fit.epoch === epoch ? fit.n : VISIBLE;
   useLayoutEffect(() => {
     const bar = document.querySelector<HTMLElement>('.compact-topbar'), title = bar?.querySelector<HTMLElement>('.title-zone');
-    if (n > 0 && bar && (bar.scrollWidth > bar.clientWidth + 1 || !!title && title.clientWidth < 96)) setFit({ pages, width, n: n - 1 });
+    const squeezed = !!title && getComputedStyle(title).flexGrow !== '0' && title.clientWidth < 96;
+    if (n > 0 && bar && (bar.scrollWidth > bar.clientWidth + 1 || squeezed)) setFit({ pages, epoch, n: n - 1 });
   });
   return n;
 }
@@ -45,11 +52,11 @@ export function PluginTabs() {
   const inline = pages.slice(0, limit), rest = pages.slice(limit), picked = rest.find((p) => p.id === current);
   return <>
     {inline.map((p) => <button key={p.id} type="button" aria-label={p.name} aria-pressed={current === p.id} className="view-tab plugin-tab" onClick={() => openPluginPage(p.id)}>
-      <PageIcon page={p} /><span>{p.name}</span>
+      <PageIcon key={p.id} page={p} /><span>{p.name}</span>
     </button>)}
     {rest.length > 0 && <MenuButton className={`view-tab plugin-tab${picked ? ' on' : ''}`} label={limit ? 'More plugin pages' : 'Plugin pages'}
       items={pageItems(rest, current)}>
-      {picked && <PageIcon page={picked} />}<span>{picked?.name ?? (limit ? 'More' : 'Plugins')}</span><Caret />
+      {picked && <PageIcon key={picked.id} page={picked} />}<span>{picked?.name ?? (limit ? 'More' : 'Plugins')}</span><Caret />
     </MenuButton>}
   </>;
 }

@@ -1,10 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { failureText } from '../api/access';
 import { pickFiles } from '../file-picker';
 import { joinParts } from '../separator';
 import { Check } from '../components/Check';
 import { Modal, ModalBody, ModalFooter, ModalTitle } from '../components/Modal';
-import { cancelScript, installPlugin, readConfig, removePlugin, rescan, runScript, saveConfig, setCapability, type Capability, type CapabilityConfig, type Plugin, type ScriptResult } from './api';
+import { cancelScript, failure, installPlugin, readConfig, removePlugin, rescan, runScript, saveConfig, setCapability, type Capability, type CapabilityConfig, type Plugin, type ScriptResult } from './api';
 import { dropFrame, reply } from './bridge';
 import { FrameView } from './PluginFrame';
 import { addLog, offerUrl, pluginName, refresh, reloadPages, usePlugins } from './state';
@@ -25,7 +24,7 @@ function useTask() {
   const run = async (label: string, what: string, task: () => Promise<unknown>, resync = true) => {
     setBusy(label);
     setProblem(null);
-    try { await task(); return true; } catch (e) { setProblem(failureText(what, e)); return false; } finally { setBusy(null); if (resync) void sync(); }
+    try { await task(); return true; } catch (e) { setProblem(failure(what, e)); return false; } finally { setBusy(null); if (resync) void sync(); }
   };
   return { busy, problem, run };
 }
@@ -51,7 +50,7 @@ function ConfigEditor({ plugin, cap }: { plugin: string; cap: string }) {
   useEffect(() => {
     let live = true;
     readConfig(plugin, cap).then((c) => { if (live) { setData(c); setText(pretty(c.config)); } },
-      (e: unknown) => { if (live) setLoadError(failureText('Couldn\'t load the configuration', e)); });
+      (e: unknown) => { if (live) setLoadError(failure('Couldn\'t load the configuration', e)); });
     return () => { live = false; };
   }, [plugin, cap]);
   if (!data) return loadError ? <p className="modal-error" role="alert">{loadError}</p> : <p className="plugin-dim" role="status">Loading configuration…</p>;

@@ -1,8 +1,10 @@
-import { useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { Dialog } from 'radix-ui';
+import { useNarrow } from '../breakpoints';
 import { useStore } from '../state/store';
 import { Glyph } from '../components/Glyph';
-import { InTopLayer, Modal, ModalBody, ModalFooter, ModalTitle } from '../components/Modal';
+import { Counted, InTopLayer, Modal, ModalBody, ModalFooter, ModalTitle } from '../components/Modal';
 import { pageHtml, surfaceHtml, type MessageBox, type Surface } from './api';
 import { PluginFrame } from './PluginFrame';
 import { answer, cancelProgress, frameHandler, requestClose, usePlugins, type OpenSurface } from './state';
@@ -27,9 +29,9 @@ export function PluginPages() {
   </main>;
 }
 
-function SurfaceBar({ surface, onPointerDown }: { surface: Surface; onPointerDown?(e: ReactPointerEvent<HTMLElement>): void }) {
+function SurfaceBar({ surface, modal, onPointerDown }: { surface: Surface; modal?: boolean; onPointerDown?(e: ReactPointerEvent<HTMLElement>): void }) {
   return <div className="plugin-surface-bar" onPointerDown={onPointerDown}>
-    <strong>{surface.title}</strong>
+    {modal ? <Dialog.Title asChild><strong>{surface.title}</strong></Dialog.Title> : <strong>{surface.title}</strong>}
     <button type="button" className="icon-btn" aria-label={`Close ${surface.title}`} onClick={() => requestClose(surface)}><Glyph name="close" size={14} /></button>
   </div>;
 }
@@ -39,11 +41,13 @@ function SurfaceFrame({ surface }: { surface: Surface }) {
 }
 
 export function PluginDocks({ side }: { side: 'left' | 'right' | 'bottom' }) {
-  const docks = usePlugins((s) => s.surfaces).filter((s) => s.kind === 'dock' && sideOf(s) === side);
+  const surfaces = usePlugins((s) => s.surfaces), narrow = useNarrow();
+  const docks = surfaces.filter((s) => s.kind === 'dock' && sideOf(s) === side);
+  const front = surfaces.filter((s) => s.kind === 'dock' && s.shown && sideOf(s) !== 'float').at(-1)?.id;
   if (!docks.length) return null;
   const size = Math.max(...docks.map((s) => side === 'bottom' ? s.height : s.width));
   return <div className="plugin-docks" data-side={side} style={size > 0 ? { '--dock-size': `${size + (side === 'bottom' ? BAR : 0)}px` } as CSSProperties : undefined}>
-    {docks.map((s) => <section key={s.id} className="plugin-dock" aria-label={s.title} hidden={!s.shown}>
+    {docks.map((s) => <section key={s.id} className="plugin-dock" aria-label={s.title} hidden={!s.shown || narrow && s.id !== front}>
       <SurfaceBar surface={s} />
       <SurfaceFrame surface={s} />
     </section>)}
@@ -58,6 +62,14 @@ function place(s: Surface, index: number) {
 
 function PluginWindow({ surface, index }: { surface: OpenSurface; index: number }) {
   const [box, setBox] = useState(() => place(surface, index));
+  useEffect(() => {
+    const fit = () => setBox((b) => {
+      const width = Math.min(b.width, innerWidth - 2 * EDGE), height = Math.min(b.height, innerHeight - 2 * EDGE);
+      return { width, height, left: clamp(b.left, EDGE, innerWidth - width - EDGE), top: clamp(b.top, EDGE, innerHeight - height - EDGE) };
+    });
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
   const drag = (e: ReactPointerEvent<HTMLElement>) => {
     if (e.button !== 0 || (e.target as Element).closest('button')) return;
     const bar = e.currentTarget, start = { x: e.clientX, y: e.clientY, left: box.left, top: box.top };
@@ -69,12 +81,21 @@ function PluginWindow({ surface, index }: { surface: OpenSurface; index: number 
     bar.addEventListener('pointerup', up);
     bar.addEventListener('pointercancel', up);
   };
-  const win = <section className="plugin-window" role="dialog" aria-modal={surface.modal || undefined} aria-label={surface.title} hidden={!surface.shown}
-    style={box} onKeyDown={(e) => e.stopPropagation()}>
+  if (!surface.modal) return createPortal(<section className="plugin-window" role="dialog" aria-label={surface.title} hidden={!surface.shown} style={box} onKeyDown={(e) => e.stopPropagation()}>
     <SurfaceBar surface={surface} onPointerDown={drag} />
     <SurfaceFrame surface={surface} />
-  </section>;
-  return surface.modal ? <div className="plugin-window-backdrop" hidden={!surface.shown}>{win}</div> : win;
+  </section>, document.body);
+  if (!surface.shown) return null;
+  return <Dialog.Root open onOpenChange={(open) => { if (!open) requestClose(surface); }}><Dialog.Portal>
+    <Dialog.Overlay className="plugin-window-backdrop" />
+    <Dialog.Content className="plugin-window" data-modal="" style={box} aria-describedby={undefined} onKeyDown={(e) => e.stopPropagation()}
+      onOpenAutoFocus={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).focus({ preventScroll: true }); }}
+      onPointerDownOutside={(e) => e.preventDefault()} onFocusOutside={(e) => e.preventDefault()}>
+      <Counted />
+      <SurfaceBar surface={surface} modal onPointerDown={drag} />
+      <SurfaceFrame surface={surface} />
+    </Dialog.Content>
+  </Dialog.Portal></Dialog.Root>;
 }
 
 const LABELS: Record<string, string> = { ok: 'OK', cancel: 'Cancel', yes: 'Yes', no: 'No' };
@@ -117,7 +138,7 @@ export default function PluginLayer() {
   const windows = usePlugins((s) => s.surfaces).filter(floating);
   const box = usePlugins((s) => s.dialogs[0]);
   return <>
-    {createPortal(windows.map((s, i) => <PluginWindow key={s.id} surface={s} index={i} />), document.body)}
+    {windows.map((s, i) => <PluginWindow key={s.id} surface={s} index={i} />)}
     {box && <MessageBoxDialog key={box.id} box={box} />}
     <ProgressCards />
   </>;
