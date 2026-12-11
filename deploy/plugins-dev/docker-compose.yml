@@ -1,0 +1,69 @@
+name: pancake-plugins-dev
+
+x-dev-image: &dev-image
+  image: pancakeslicer-plugins-dev:local
+  build:
+    context: ../..
+    dockerfile: deploy/plugins-dev/Dockerfile
+
+services:
+  pancakeslicer:
+    <<: *dev-image
+    init: true
+    ports:
+      - "6868:6868"
+    environment:
+      ORCA_WEB_PLUGINS: "1"
+      ORCA_WEB_PRINTER_NETWORK: lan,moonraker,spoolman
+    volumes:
+      - pancake-data:/data
+    depends_on:
+      - spoolman
+      - moonraker
+    healthcheck:
+      test: ["CMD", "/opt/python/bin/python3", "-I", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6868/api/healthz', timeout=3)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+  spoolman:
+    image: ghcr.io/donkie/spoolman:0.27.1@sha256:1ebb4f6a62c2e72a07f18b07ebfdbd96322f5bc2eb72570af3088f68d7c393b1
+    environment:
+      SPOOLMAN_PORT: "7912"
+      TZ: UTC
+    ports:
+      - "7912:7912"
+    volumes:
+      - spoolman-data:/home/app/.local/share/spoolman
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7912/api/v1/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  moonraker:
+    <<: *dev-image
+    entrypoint: ["/opt/python/bin/python3", "-I", "/opt/plugins-dev/moonraker_mock.py"]
+    init: true
+    environment:
+      SPOOLMAN_URL: http://spoolman:7912
+    ports:
+      - "7125:7125"
+    volumes:
+      - ./moonraker_mock.py:/opt/plugins-dev/moonraker_mock.py:ro
+      - ./seed_spoolman.py:/opt/plugins-dev/seed_spoolman.py:ro
+    depends_on:
+      - spoolman
+    healthcheck:
+      test: ["CMD", "/opt/python/bin/python3", "-I", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7125/server/info', timeout=3)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+      start_interval: 2s
+
+volumes:
+  pancake-data:
+  spoolman-data:
