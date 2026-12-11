@@ -37,6 +37,7 @@ jobs:
       server: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.server == 'true' }}
       desktop: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.desktop == 'true' }}
       engine: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.engine == 'true' || steps.filter.outputs.pipeline == 'true' }}
+      pluginhost: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.pluginhost == 'true' }}
     steps:
       - uses: actions/checkout@v7
         if: github.event_name == 'push'
@@ -57,6 +58,9 @@ jobs:
               - '!**/*.md'
             engine:
               - 'engine/**'
+              - '!**/*.md'
+            pluginhost:
+              - 'pluginhost/**'
               - '!**/*.md'
             pipeline:
               - '{.github/workflows/{ci,release*}.yml,.github/scripts/build/**,desktop/scripts/{stage-ci,bundle-native-notices,compact-profiles}.py,deploy/Dockerfile,deploy/test.sh,server/Dockerfile,pluginhost/**}'
@@ -91,6 +95,22 @@ jobs:
         run: |
           go vet -mod=vendor ./...
           go test -mod=vendor -vet=off -count=1 ./...
+
+  pluginhost:
+    name: Plugin host (unittest)
+    needs: changes
+    if: needs.changes.outputs.pluginhost == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - working-directory: pluginhost
+        run: |
+          python -m unittest discover -s tests -v
+          python -m pip install --disable-pip-version-check numpy==2.5.5
+          python -m unittest discover -s tests -v
 
   desktop:
     name: Desktop shell (tsc)
