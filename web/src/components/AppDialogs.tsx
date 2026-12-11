@@ -19,6 +19,7 @@ const SendDialog = preloadable(() => import('./SendDialog'));
 const WhatYouCanDo = preloadable(() => import('./WhatYouCanDo'));
 const MixedFilaments = preloadable(() => import('./MixedFilaments'));
 const SetupWizard = preloadable(() => import('./FirstRun').then((m) => ({ default: m.SetupWizard })));
+const PluginManager = preloadable(() => import('../plugins/PluginManager'), { idle: false });
 
 const close = () => setState({ appDialog: null });
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
@@ -177,7 +178,8 @@ function Shortcuts() {
   );
 }
 
-export default function AppDialog({ which }: { which: 'about' | 'preferences' | 'shortcuts' | 'send' | 'setup' | 'what' | 'plate' | 'clone' | 'simplify' | 'objectTable' | 'createPrinter' | 'mixed' }) {
+export default function AppDialog({ which }: { which: 'about' | 'preferences' | 'shortcuts' | 'send' | 'setup' | 'what' | 'plate' | 'clone' | 'simplify' | 'objectTable' | 'createPrinter' | 'mixed' | 'plugins' }) {
+  if (which === 'plugins') return <Suspense fallback={null}><PluginManager close={close} /></Suspense>;
   if (which === 'mixed') return <Suspense fallback={null}><MixedFilaments close={close} /></Suspense>;
   if (which === 'createPrinter') return <Suspense fallback={null}><CreatePrinter close={close} /></Suspense>;
   if (which === 'objectTable') return <Suspense fallback={null}><ObjectTable close={close} /></Suspense>;

@@ -4,6 +4,7 @@ import { bedArea, canExport, exportFilename, slice } from '../actions';
 import { arrange, nextFreeSpot } from './geometry';
 import { promptDialog } from '../components/Ask';
 import { hasPrintableObjects } from '../slice-input';
+import { responseError } from '../api/access';
 
 export const OBJECT_DRAG = 'application/x-orca-object';
 
@@ -216,8 +217,8 @@ export async function exportAll() {
     for (const p of plates) {
       const state = asPlate(s, p.index);
       if (!state?.job.id) continue;
-      const r = await fetch(s.api.downloadUrl(state.job.id));
-      if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+      const r = await fetch(s.api.exportUrl(state.job.id));
+      if (!r.ok) throw await responseError(r);
       files[exportFilename(state).replace(/(\.gcode(\.3mf)?)$/, `_plate_${p.index}$1`)] = [new Uint8Array(await r.arrayBuffer()), { level: 0 }];
     }
     const name = (s.projectName ?? s.project?.name ?? currentPlates(s).flatMap((p) => p.objects)[0]?.name ?? 'plates').replace(/\.(stl|obj|3mf)$/i, '');

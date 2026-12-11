@@ -134,7 +134,7 @@ export interface LibraryTarget { type: PresetType; name?: string; edit?: boolean
   stage?: import('../profiles/project-draft').ProfileSave; at: number }
 
 export interface SlideOutTarget { type: PresetType; key: string; setting?: string; at: number }
-export type MainTab = 'projects' | 'prepare' | 'preview' | 'device' | 'library';
+export type MainTab = 'projects' | 'prepare' | 'preview' | 'device' | 'library' | 'plugin';
 export type CalibMenu = 'temperature' | 'max-flowrate' | 'pressure-advance' | 'flow-ratio' | 'retraction' | 'cornering' | 'input-shaping-freq' | 'input-shaping-damp' | 'vfa' | 'nonplanar';
 export type Gizmo = 'none' | 'move' | 'rotate' | 'scale' | 'flatten' | 'cut' | 'slant' | 'measure' | 'layers' | 'brimears' | 'boolean' | 'text' | 'svg' | PaintKind;
 
@@ -233,7 +233,7 @@ export interface State {
   processVariant: { layerHeight: number } | null;
   projectMaterials: { colours: string[]; matrix: number[] | null; multiplier: number | null; builds?: { object: number; instance: number }[] } | null;
   flushDialog: boolean;
-  appDialog: 'about' | 'preferences' | 'shortcuts' | 'send' | 'setup' | 'plate' | 'clone' | 'simplify' | 'objectTable' | 'createPrinter' | 'mixed' | 'what' | null;
+  appDialog: 'about' | 'preferences' | 'shortcuts' | 'send' | 'setup' | 'plate' | 'clone' | 'simplify' | 'objectTable' | 'createPrinter' | 'mixed' | 'what' | 'plugins' | null;
   calibDialog: CalibMenu | null;
   printerConnections: PrinterConnections;
   events: LayerEvent[];

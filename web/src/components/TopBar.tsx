@@ -39,6 +39,7 @@ import { sliceAllMethods, useMethods } from '../methods';
 import { settingsChangedSinceSlice } from '../compare-settings';
 import { useMachine } from '../flow/fsm';
 import { choicePending, OFFER_UNDECIDED, projectSlots } from '../flow/project-slots';
+import { PluginTabs, usePluginMenu } from '../plugins/PluginTabs';
 
 type MenuItem = MenuEntry;
 function Menu({title, items}: {title: string; items: MenuItem[]}) { return <MenuButton label={title} items={items} className="menu-title" />; }
@@ -78,6 +79,7 @@ export function TopBar() {
   const exportLabel = kind === 'gcode.3mf' ? 'Export plate sliced file' : 'Export G-code';
   const exportTip = kind === 'gcode.3mf' ? 'Export current sliced file' : 'Export current plate as G-code';
   const hasPrinters = useStore((s) => s.printerConnections.enabled);
+  const pluginItems = usePluginMenu();
   const fileItems: MenuItem[] = [
           { label: 'New project', shortcut: `${MOD}+N`, action: newProject, tip: 'Start a new project' },
           { label: 'Save project', shortcut: `${MOD}+S`, action: () => void saveProject(), disabled: !hasProjectObjects, tip: 'Save current project to file' },
@@ -111,7 +113,7 @@ export function TopBar() {
     if (!next || next === name) return;
     if (projectId && projectState !== 'blank') void renameProject(projectId, next); else setState({ projectName: next });
   };
-  const appItems: MenuItem[] = [{label:`PancakeSlicer v${APP_VERSION}`,header:true} as MenuItem,...(update ? [{label:`Update available: v${update.version}`,action:()=>openUpdate(update)} as MenuItem] : []),{label:'About PancakeSlicer',action:()=>setState({appDialog:'about'})},{label:'Report a problem…',action:reportProblem},'sep',{label:'Add model…',action:openFileDialog},{label:'File',sub:fileItems},{label:'Settings',action:()=>{if(tab!=='prepare'&&tab!=='preview')setState({tab:'prepare'});showSettings();}},{label:'Projects',action:showProjects},{label:'Rename project…',action:()=>void renameHere(),disabled:tab==='projects'},{label:'Setup',action:()=>openSetup('printer')},{label:'Library',action:()=>openLibrary('machine')},'sep',...(devReset ? [{label:'Start over',action:()=>void startOver().catch(()=>{})} as MenuItem,'sep' as const] : []),{label: 'Edit', sub: [
+  const appItems: MenuItem[] = [{label:`PancakeSlicer v${APP_VERSION}`,header:true} as MenuItem,...(update ? [{label:`Update available: v${update.version}`,action:()=>openUpdate(update)} as MenuItem] : []),{label:'About PancakeSlicer',action:()=>setState({appDialog:'about'})},{label:'Report a problem…',action:reportProblem},'sep',{label:'Add model…',action:openFileDialog},{label:'File',sub:fileItems},{label:'Settings',action:()=>{if(tab!=='prepare'&&tab!=='preview')setState({tab:'prepare'});showSettings();}},{label:'Projects',action:showProjects},{label:'Rename project…',action:()=>void renameHere(),disabled:tab==='projects'},{label:'Setup',action:()=>openSetup('printer')},{label:'Library',action:()=>openLibrary('machine')},...pluginItems,'sep',...(devReset ? [{label:'Start over',action:()=>void startOver().catch(()=>{})} as MenuItem,'sep' as const] : []),{label: 'Edit', sub: [
           { label: undoLabel ? `Undo ${undoLabel}` : 'Undo', shortcut: `${MOD}+Z`, action: undo, disabled: !undoLabel },
           { label: redoLabel ? `Redo ${redoLabel}` : 'Redo', shortcut: `${MOD}+Y`, action: redo, disabled: !redoLabel },
           ...(undoLabel || redoLabel ? [{ label: 'History', sub: [
@@ -244,6 +246,7 @@ export function TabBar() {
         <button type="button" aria-label="Library" aria-pressed={tab === 'library'} className="view-tab" onClick={() => setState({ tab: 'library' })}>
           <span>Library</span>
         </button>
+        <PluginTabs/>
       </div>
       <div className="title-zone"><ProjectTitle/></div>
       <div className="tabbar-actions">

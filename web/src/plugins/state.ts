@@ -1,0 +1,196 @@
+import { useSyncExternalStore } from 'react';
+import { DEMO } from '../demo/config';
+import { findProfile } from '../profiles/identity';
+import { getState, setState, subscribeStore, toast, type State } from '../state/store';
+import * as api from './api';
+import { deliver, dropFrame, type FrameHandler } from './bridge';
+import type { MessageBox, Overview, PluginEvent, Progress, Surface } from './api';
+
+export interface LogLine { at: number; level: string; plugin: string; text: string }
+export type OpenSurface = Surface & { shown: boolean };
+export interface PluginsState extends Overview {
+  active: string | null; opened: string[]; reload: number;
+  surfaces: OpenSurface[]; dialogs: MessageBox[]; progress: (Progress & { canceling?: boolean })[]; logs: LogLine[];
+}
+
+let state: PluginsState = { enabled: false, running: false, error: '', plugins: [], pages: [], active: null, opened: [], reload: 0, surfaces: [], dialogs: [], progress: [], logs: [] };
+const listeners = new Set<() => void>();
+const set = (patch: Partial<PluginsState> | ((s: PluginsState) => Partial<PluginsState>)) => {
+  state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) };
+  listeners.forEach((l) => l());
+};
+const subscribe = (l: () => void) => { listeners.add(l); return () => void listeners.delete(l); };
+export const usePlugins = <T>(sel: (s: PluginsState) => T) => useSyncExternalStore(subscribe, () => sel(state));
+
+export const pluginName = (key: string) => state.plugins.find((p) => p.key === key)?.name || key || 'Plugin';
+const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
+
+export function addLog(level: string, plugin: string, text: string) {
+  set((s) => ({ logs: [...s.logs.slice(-199), { at: Date.now(), level, plugin, text }] }));
+}
+const failed = (plugin: string) => (e: unknown) => {
+  addLog('error', plugin, errorText(e));
+  toast('plugin_error', { plugin: pluginName(plugin), text: errorText(e) });
+};
+
+let loading = false, again = false;
+export async function refresh() {
+  if (loading) { again = true; return; }
+  loading = true;
+  try {
+    do { again = false; apply(await api.readOverview()); } while (again);
+  } finally { loading = false; }
+}
+function apply(o: Overview) {
+  const pages = o.pages ?? [], ids = new Set(pages.map((p) => p.id));
+  for (const id of state.opened) if (!ids.has(id)) dropFrame(`page:${id}`);
+  set((s) => ({ enabled: !!o.enabled, running: !!o.running, error: o.error ?? '', plugins: o.plugins ?? [], pages,
+    opened: s.opened.filter((id) => ids.has(id)), active: s.active && ids.has(s.active) ? s.active : null }));
+  if (getState().tab === 'plugin' && (!state.active || !state.enabled)) setState({ tab: 'prepare' });
+}
+
+export function openPluginPage(id: string) {
+  set((s) => ({ active: id, opened: s.opened.includes(id) ? s.opened : [...s.opened, id] }));
+  setState({ tab: 'plugin' });
+}
+export const reloadPages = () => set((s) => ({ reload: s.reload + 1 }));
+
+export function offerUrl(url: unknown, plugin: string) {
+  let target: URL;
+  try { target = new URL(String(url)); } catch { return addLog('warning', plugin, `Ignored invalid URL ${String(url)}`); }
+  if (target.protocol !== 'http:' && target.protocol !== 'https:') return addLog('warning', plugin, `Ignored URL ${target.href}`);
+  toast('plugin_open_url', { plugin: pluginName(plugin), url: target.href }, { action: { label: 'Open', run: () => void window.open(target.href, '_blank', 'noopener,noreferrer') } });
+}
+
+function closeSurface(id: string) {
+  dropFrame(`surface:${id}`);
+  set((s) => ({ surfaces: s.surfaces.filter((x) => x.id !== id) }));
+}
+export function requestClose(surface: Surface) {
+  void api.surfaceEvent(surface.id, 'close', null).catch((e) => { failed(surface.plugin)(e); closeSurface(surface.id); });
+}
+export function answer(box: MessageBox, value: string) {
+  set((s) => ({ dialogs: s.dialogs.filter((d) => d.id !== box.id) }));
+  void api.answerDialog(box.id, value).catch(failed(box.plugin));
+}
+export function cancelProgress(id: string) {
+  set((s) => ({ progress: s.progress.map((p) => p.id === id ? { ...p, canceling: true } : p) }));
+  void api.cancelProgress(id).catch(failed(''));
+}
+
+export function frameHandler(plugin: string, target: { page: string } | { surface: string }): FrameHandler {
+  return (kind, data) => {
+    if (kind === '__open_url') return offerUrl(data, plugin);
+    if (kind === '__error') { console.warn(`[plugin ${plugin}]`, data); return addLog('error', plugin, String(data)); }
+    if ('page' in target) { if (kind === 'message') void api.pageMessage(target.page, data).catch(failed(plugin)); return; }
+    if (kind === 'message' || kind === 'submit' || kind === 'close') void api.surfaceEvent(target.surface, kind, data).catch(failed(plugin));
+  };
+}
+
+function clickNotification(id: string, plugin: string) {
+  const msg = getState().toastAction?.msg;
+  void api.clickNotification(id).then((r) => {
+    const s = getState();
+    if (r.close === false && msg && !s.toast && s.toastAction?.msg === msg) setState({ toast: msg, toastSeq: s.toastSeq + 1 });
+  }, failed(plugin));
+}
+
+const levelCode = (level: string) => /error/i.test(level) ? 'plugin_error' : /warning/i.test(level) ? 'plugin_warning' : 'plugin_info';
+
+function receive(e: PluginEvent) {
+  switch (e.kind) {
+    case 'hello': {
+      void refresh().catch(() => {});
+      reportContext(true);
+      const listed = e.surfaces ?? [];
+      for (const s of state.surfaces) if (!listed.some((x) => x.id === s.id)) dropFrame(`surface:${s.id}`);
+      return set((s) => ({ surfaces: listed.map((x) => ({ ...x, shown: s.surfaces.find((o) => o.id === x.id)?.shown ?? true })),
+        dialogs: e.dialogs ?? [], progress: e.progress ?? [] }));
+    }
+    case 'page_post': return deliver(`page:${e.page}`, e.data);
+    case 'surface_open': return set((s) => ({ surfaces: [...s.surfaces.filter((x) => x.id !== e.surface.id), { ...e.surface, shown: true }] }));
+    case 'surface_post': return deliver(`surface:${e.surface}`, e.data);
+    case 'surface_close': return closeSurface(e.surface);
+    case 'surface_show': return set((s) => ({ surfaces: s.surfaces.map((x) => x.id === e.surface ? { ...x, shown: e.show } : x) }));
+    case 'message_box': {
+      const box: MessageBox = { id: e.id, text: e.text, title: e.title, buttons: e.buttons ?? ['ok'], icon: e.icon, plugin: e.plugin };
+      return set((s) => ({ dialogs: [...s.dialogs.filter((d) => d.id !== box.id), box] }));
+    }
+    case 'dialog_closed': return set((s) => ({ dialogs: s.dialogs.filter((d) => d.id !== e.id) }));
+    case 'notification': {
+      const click = e.hyper_text && e.clickable ? { action: { label: e.hyper_text, run: () => clickNotification(e.id, e.plugin) } } : undefined;
+      return toast(levelCode(e.level) as 'plugin_info', { plugin: pluginName(e.plugin), text: e.hyper_text && !e.clickable ? `${e.text} ${e.hyper_text}` : e.text }, click);
+    }
+    case 'progress': {
+      const { kind: _kind, state: step, ...p } = e;
+      if (step === 'close') return set((s) => ({ progress: s.progress.filter((x) => x.id !== p.id) }));
+      return set((s) => {
+        const was = s.progress.find((x) => x.id === p.id);
+        const next = { ...was, ...p, message: p.message || was?.message, title: p.title || was?.title };
+        return { progress: was ? s.progress.map((x) => x.id === p.id ? next : x) : [...s.progress, next] };
+      });
+    }
+    case 'open_url': return offerUrl(e.url, e.plugin);
+    case 'plugins': return void refresh().catch(() => {});
+    case 'select_printer': return void import('../components/PresetCombo').then((m) => m.requestPreset('machine', 0, e.printer));
+    case 'log': return addLog(e.level, e.plugin, e.text);
+  }
+}
+
+const BACKOFF = [1000, 1000, 1000, 2000, 4000, 8000];
+let source: EventSource | null = null, attempt = 0, retry = 0;
+function connect() {
+  clearTimeout(retry);
+  source?.close();
+  const es = new EventSource(api.pluginUrl('/events'));
+  source = es;
+  es.addEventListener('plugin', (m) => {
+    attempt = 0;
+    try { receive(JSON.parse((m as MessageEvent<string>).data) as PluginEvent); } catch (error) { console.error(error); }
+  });
+  es.onerror = () => {
+    if (source !== es) return;
+    es.close();
+    source = null;
+    retry = window.setTimeout(connect, BACKOFF[Math.min(attempt++, BACKOFF.length - 1)]);
+  };
+}
+
+let reported = '', contextTimer = 0;
+function reportContext(force = false) {
+  clearTimeout(contextTimer);
+  contextTimer = window.setTimeout(() => {
+    const s = getState();
+    const printer = findProfile(s, 'machine', s.printer)?.id ?? s.printer, process = findProfile(s, 'process', s.process)?.id ?? s.process;
+    const key = `${printer}\n${process}`;
+    if (!force && key === reported) return;
+    reported = key;
+    void api.reportContext(printer, process).catch(() => { reported = ''; });
+  }, force ? 0 : 400);
+}
+
+let started = false;
+export async function startPlugins() {
+  if (started || DEMO) return;
+  started = true;
+  for (let wait = 2000; ; wait = Math.min(wait * 2, 30_000)) {
+    try { await refresh(); break; }
+    catch (e) {
+      const status = (e as { status?: number }).status ?? 0;
+      if (status >= 400 && status < 500) return;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+  if (!state.enabled) return;
+  connect();
+  window.addEventListener('pageshow', (e) => { if (e.persisted) connect(); });
+  window.addEventListener('online', () => { if (!source) connect(); });
+  let last: Pick<State, 'printer' | 'process' | 'records'> = getState();
+  subscribeStore(() => {
+    const s = getState();
+    if (s.printer === last.printer && s.process === last.process && s.records === last.records) return;
+    last = s;
+    reportContext();
+  });
+  reportContext(true);
+}

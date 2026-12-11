@@ -82,6 +82,10 @@ import { PageScope } from './components/PageLayer';
 const AppDialog = preloadable(() => import('./components/AppDialogs'));
 const CalibDialog = preloadable(() => import('./components/CalibDialog'));
 const NonplanarCalibDialog = preloadable(() => import('./components/NonplanarCalibDialog'));
+const PluginLayer = preloadable(() => import('./plugins/PluginLayer'), { idle: false });
+const PluginPages = preloadable(() => import('./plugins/PluginLayer').then((m) => ({ default: m.PluginPages })), { idle: false });
+const PluginDocks = preloadable(() => import('./plugins/PluginLayer').then((m) => ({ default: m.PluginDocks })), { idle: false });
+import { usePlugins } from './plugins/state';
 
 function nudge(key: string, fine: boolean) {
   const s = getState();
@@ -133,6 +137,7 @@ export default function App() {
   const contextMenu = useStore((s) => !!s.contextMenu);
   const sessionDialog = useStore((s) => s.sessionDialog);
   const tab = useStore((s) => s.tab);
+  const plugins = usePlugins((s) => s.enabled);
   const [libraryOpened, setLibraryOpened] = useState(false);
   useEffect(() => { if (tab === 'library') setLibraryOpened(true); }, [tab]);
   const [deviceOpened, setDeviceOpened] = useState(false);
@@ -315,9 +320,11 @@ export default function App() {
       {projects && <PageScope page="projects"><Suspense fallback={null}><ProjectsView /></Suspense></PageScope>}
       {(deviceOpened || tab === 'device') && <PageScope page="device"><Suspense fallback={tab === 'device' ? <div role="status">Loading devices…</div> : null}><DeviceView hidden={tab !== 'device'} /></Suspense></PageScope>}
       {libraryOpened && <PageScope page="library"><Suspense fallback={null}><LibraryPage hidden={tab !== 'library' || projects} /></Suspense></PageScope>}
-      <div style={{ display: projects || tab === 'device' || tab === 'library' ? 'none' : undefined }} className={`main ${sidebarHidden ? 'sidebar-hidden' : ''} ${dragOver ? 'drag-over' : ''}`}>
+      {plugins && <PageScope page="plugin"><Suspense fallback={null}><PluginPages /></Suspense></PageScope>}
+      <div style={{ display: projects || tab === 'device' || tab === 'library' || tab === 'plugin' ? 'none' : undefined }} className={`main ${sidebarHidden ? 'sidebar-hidden' : ''} ${dragOver ? 'drag-over' : ''}`}>
         <Suspense fallback={<SidebarSkeleton />}><WorkspaceRail><Suspense fallback={<SidebarSkeleton />}><Sidebar /></Suspense></WorkspaceRail></Suspense>
         {!sidebarHidden && <RailResizer />}
+        {plugins && <Suspense fallback={null}><PluginDocks side="left" /></Suspense>}
         <div className="canvas-area" data-viewport={tab}>
           <PageScope page="prepare">{!empty && tab === 'prepare' && <Suspense fallback={null}><ObjectsPanel/></Suspense>}
           {sidebarHidden && (
@@ -351,7 +358,9 @@ export default function App() {
           <Suspense fallback={null}><ProjectStatus /></Suspense>
           <Suspense fallback={null}><SliceNotification /></Suspense>
           {loading ? <LoadingState text={loading} /> : <Suspense fallback={null}><PreviewLoading /></Suspense>}
+          {plugins && <Suspense fallback={null}><PluginDocks side="bottom" /></Suspense>}
         </div>
+        {plugins && <Suspense fallback={null}><PluginDocks side="right" /></Suspense>}
       </div>
       <Suspense fallback={<div role="status">Loading dialog…</div>}>
         {dialog && <PresetDialog />}
@@ -365,6 +374,7 @@ export default function App() {
         {palette !== null && <Palette />}
       </Suspense>
       <Suspense fallback={null}><ControlHints /></Suspense>
+      {plugins && <Suspense fallback={null}><PluginLayer /></Suspense>}
       <AskHost />
       <Suspense fallback={null}><Toast /></Suspense>
     </div>

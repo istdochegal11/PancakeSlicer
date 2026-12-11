@@ -14,6 +14,7 @@ export interface Api {
   events(id: string, on: { progress(e: ProgressEvent): void; done(s: JobStatus): void; error(msg: string, code: string): void; log?(stream: string, line: string): void; result?(s: JobStatus): void }): () => void;
   cancel(id: string): Promise<void>;
   downloadUrl(id: string): string;
+  exportUrl(id: string): string;
   movesUrl(id: string): string;
 }
 
@@ -140,6 +141,7 @@ const realApi: Api = {
     await (await mutation(appUrl(`/api/jobs/${id}`), { method: 'DELETE' })).text();
   },
   downloadUrl: (id) => appUrl(`/api/jobs/${id}/download`),
+  exportUrl: (id) => appUrl(`/api/jobs/${id}/download?export=1`),
   movesUrl: (id) => appUrl(`/api/jobs/${id}/moves`),
 };
 

@@ -35,6 +35,7 @@ import { filamentColor } from './plater/filamentColor';
 import { DEMO } from './demo/config';
 import { recordWarnings } from './engine-warnings';
 import { pickFiles } from './file-picker';
+import { startPlugins } from './plugins/state';
 
 export async function init() {
   app.send({ type: 'BOOT' });
@@ -45,6 +46,7 @@ export async function init() {
     void import('./plater/wipeTower').then((m) => m.startWipeTower());
   }
   if (!api.mock) void import('./printers/connections').then((m) => m.followConnections());
+  if (!api.mock) void startPlugins();
   await loadCatalog();
 }
 
@@ -615,8 +617,8 @@ export async function download() {
   const task = output.begin('exporting');
   let href: string;
   try {
-    const r = await fetch(s.api.downloadUrl(s.job.id), { signal: task.signal });
-    if (!r.ok) throw r.status === 409 ? await responseError(r) : new Error(`${r.status} ${r.statusText}`);
+    const r = await fetch(s.api.exportUrl(s.job.id), { signal: task.signal });
+    if (!r.ok) throw await responseError(r);
     href = URL.createObjectURL(await r.blob());
   } catch (e) {
     if (!task.current()) return;
