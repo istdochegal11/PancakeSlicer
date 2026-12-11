@@ -137,7 +137,7 @@ class Host:
 
     def page_message(self, params):
         if params.get("page") not in self.backend.pages:
-            self.ready.wait(60)
+            self.ready.wait(25)  # plugins are (re)loading; Go gives up on this request after 30 s
         self.backend.page_message(params.get("page"), params.get("data"))
         return {}
 
@@ -288,6 +288,7 @@ class Host:
             ev.set()
         return {}
 
+    @inline
     def lifecycle_fire(self, params):
         event = orca.LifecycleEvent[params["event"]]
         c = params.get("ctx") or {}
@@ -351,18 +352,21 @@ class Host:
 
     def load_all(self):
         with self._rescan_lock:
-            for plugin in list(self.backend.plugins.values()):
-                loader.unload(plugin, self.backend)
-            self.plugins = loader.discover(self.paths)
-            for plugin in self.plugins:
-                log.info("loading %s (%s)", plugin.key, plugin.entry)
-                loader.load(plugin, self.backend)
-                log.info("%s: %s", plugin.key, plugin.status)
-                if plugin.error:
-                    log.info("%s error: %s", plugin.key, plugin.error)
+            self.ready.clear()
+            try:
+                for plugin in list(self.backend.plugins.values()):
+                    loader.unload(plugin, self.backend)
+                self.plugins = loader.discover(self.paths)
+                for plugin in self.plugins:
+                    log.info("loading %s (%s)", plugin.key, plugin.entry)
+                    loader.load(plugin, self.backend)
+                    log.info("%s: %s", plugin.key, plugin.status)
+                    if plugin.error:
+                        log.info("%s error: %s", plugin.key, plugin.error)
+            finally:
+                self.ready.set()
         self.backend.emit("plugins")
         self.channel.notify("host.ready", {})
-        self.ready.set()
 
     def watch_user_presets(self, interval=3.0):
         self.ready.wait()
@@ -399,7 +403,7 @@ class Host:
 
     @inline
     def context_rev(self, params):
-        self.backend.set_rev(params.get("rev"))
+        self.backend.set_rev(params.get("rev"), params.get("seq"))
         return {}
 
     @inline
@@ -408,7 +412,18 @@ class Host:
         return {}
 
 
+def _prefer_oom_kill():
+    """Under memory pressure the kernel should end this process (Go restarts it) rather than the server.
+    Raising one's own score needs no privileges; elsewhere than Linux there is no such file."""
+    try:
+        with open("/proc/self/oom_score_adj", "w") as fh:
+            fh.write("1000")
+    except OSError:
+        pass
+
+
 def main():
+    _prefer_oom_kill()
     root = os.environ.get("ORCA_PLUGINHOST_DATA") or os.path.abspath("plugins-data")
     catalog_dir = os.environ.get("ORCA_PLUGINHOST_CATALOG", "/app/engine/resources/catalog")
     os.makedirs(root, exist_ok=True)

@@ -62,9 +62,10 @@ export function offerUrl(url: unknown, plugin: string) {
   toast('plugin_open_url', { plugin: pluginName(plugin), url: target.href }, { action: { label: 'Open', urgent: true, run: () => void window.open(target.href, '_blank', 'noopener,noreferrer') } });
 }
 
-let live = false, events: Promise<unknown> = Promise.resolve();
+let live = false, events: Promise<unknown> = Promise.resolve(), flushContext: () => Promise<unknown> = () => Promise.resolve();
+export function setContextFlusher(flush: () => Promise<unknown>) { flushContext = flush; }
 export function pluginEvent(event: Lifecycle, ctx: LifecycleContext = {}) {
-  if (live) events = events.then(() => api.lifecycleEvent(event, ctx)).catch(() => {});
+  if (live) events = events.then(() => flushContext()).then(() => api.lifecycleEvent(event, ctx)).catch(() => {});
 }
 
 const fileKind = (k: unknown): FileOffer['kind'] => k === 'model' || k === 'gcode' ? k : 'other';

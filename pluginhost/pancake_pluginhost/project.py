@@ -20,6 +20,7 @@ ROOT_MODEL = "3D/3dmodel.model"
 MODEL_TTL = 5.0
 MODEL_MAX_AGE = 600.0
 EXPORT_TIMEOUT = 120
+MAX_UNPACKED = 2 << 30
 PAINT = {"paint_supports": "supports", "paint_seam": "seam", "paint_color": "color", "paint_fuzzy_skin": "fuzzy_skin",
          "slic3rpe:custom_supports": "supports", "slic3rpe:custom_seam": "seam", "slic3rpe:mmu_segmentation": "color"}
 VOLUME_META = {"name", "volume_type", "part_type", "precise_seam_type", "matrix", "mesh_shared", "source_file", "source_object_id",
@@ -65,7 +66,8 @@ def _norm(path):
 
 
 _SPACES = bytes.maketrans(b'=\t\r\n', b'    ')
-_FIRST_VERTEX = re.compile(rb'<vertex\s+x="[^"]*"\s+y="[^"]*"\s+z="[^"]*"\s*/>')
+# x, y and z become the markers 1, 2 and 3 so every vertex proves its attribute order
+_VERTEX_TABLE = bytes.maketrans(b'xyz=\t\r\n', b'123    ')
 _EXTRA_ATTR = re.compile(rb'\s(?!v[123]=)[\w:.-]+="[^"]*"')
 _PAINT_ATTR = re.compile(rb'\s(' + b"|".join(re.escape(k.encode()) for k in PAINT) + rb')="[^"]')
 
@@ -92,18 +94,24 @@ def _fast_mesh(block, np):
         return None
     vb, tb = block[block.index(b">", vs) + 1:ve], block[block.index(b">", ts) + 1:te]
     nv, nt = vb.count(b"<vertex"), tb.count(b"<triangle")
-    if not nv or not nt or not _FIRST_VERTEX.match(vb.lstrip()):
+    # only <vertices>, <triangles>, their closing tags and one tag per vertex and triangle: anything else
+    # (comments, CDATA, other elements, a <mesh> that was really inside a comment) goes to the slow path
+    if not nv or not nt or block.count(b"<") != nv + nt + 4:
         return None
     paint = set()
     if b"paint_" in tb or b"slic3rpe:" in tb:
         paint = {PAINT[m.decode()] for m in set(_PAINT_ATTR.findall(tb))}
         tb = _EXTRA_ATTR.sub(b"", tb)
     try:
-        # <vertex x="1" y="2" z="3"/> -> " 1 2 3"; "vertex" goes first so the e of exponents can stay
-        v = np.fromstring(vb.replace(b"<vertex", b" ").translate(_SPACES, b'xyz"/>'), dtype=np.float32, sep=" ")
+        # <vertex x="4" y="5" z="6"/> -> " 1 4 2 5 3 6": attribute marker, then value. "vertex" goes first so the
+        # e of exponents can stay; numpy reads each value as a double and rounds it to float32 like the slow path
+        v = np.fromstring(vb.replace(b"<vertex", b" ").translate(_VERTEX_TABLE, b'"/>'), dtype=np.float32, sep=" ")
     except ValueError:
         return None
-    if v.size != 3 * nv:
+    if v.size != 6 * nv:
+        return None
+    names, v = v[0::2].reshape(-1, 3), v[1::2]
+    if not (names == (1, 2, 3)).all():
         return None
     t = _triangles(tb, nt, nv, np)
     if t is None:
@@ -141,8 +149,12 @@ class _ModelFile:
             if data[start + 5:start + 6] not in (b">", b" ", b"\t", b"\r", b"\n"):
                 continue
             body = data.find(b">", start) + 1
+            if body <= 0:
+                break
+            if data[body - 2:body - 1] == b"/":
+                continue
             end = data.find(b"</mesh>", body)
-            if body <= 0 or end < 0:
+            if end < 0:
                 break
             block = data[body:end]
             digest = hashlib.blake2b(block, digest_size=16).digest()
@@ -170,6 +182,8 @@ class _ModelFile:
 
     def _start(self, name, attrs):
         obj = self._obj
+        if obj is not None and ":" in name and name.rsplit(":", 1)[1] in ("vertex", "triangle"):
+            name = name.rsplit(":", 1)[1]
         if name == "vertex" and obj is not None:
             obj["v"].extend((float(attrs.get("x", 0)), float(attrs.get("y", 0)), float(attrs.get("z", 0))))
             return
@@ -283,10 +297,20 @@ def _is_cut(obj):
 def parse_3mf(path, plate_index=0):
     with zipfile.ZipFile(path) as zf:
         names = {n.lower(): n for n in zf.namelist()}
+        unpacked_left = [MAX_UNPACKED]
 
         def read(name):
             real = names.get(_norm(name).lower())
-            return zf.read(real) if real else None
+            if not real:
+                return None
+            if zf.getinfo(real).file_size > unpacked_left[0]:
+                raise ValueError(f"{os.path.basename(path)} unpacks to more than {MAX_UNPACKED >> 20} MB")
+            with zf.open(real) as fh:
+                data = fh.read(unpacked_left[0] + 1)
+            if len(data) > unpacked_left[0]:
+                raise ValueError(f"{os.path.basename(path)} unpacks to more than {MAX_UNPACKED >> 20} MB")
+            unpacked_left[0] -= len(data)
+            return data
 
         start = ROOT_MODEL
         rels = read("_rels/.rels")
@@ -516,10 +540,10 @@ class Projects:
 
     def _doc_key(self):
         current = self.backend.current()
-        rev = current.get("rev")
-        if not rev:
+        seq = current.get("seq")
+        if not seq:
             return None
-        return (rev, (current.get("project") or {}).get("id") or "", current.get("plate"))
+        return seq
 
     def _build_model(self, fut):
         key = self._doc_key()

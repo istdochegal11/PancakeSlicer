@@ -258,7 +258,8 @@ class TriangleMesh:
                 volume = float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)
                 edges = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), axis=1)
                 _, counts = np.unique(edges[:, 0].astype(np.int64) * (len(v) // 3 + 1) + edges[:, 1], return_counts=True)
-                open_edges = int((counts == 1).sum())
+                # Orca pairs the faces around an edge two by two; an odd count leaves one side open
+                open_edges = int((counts % 2 == 1).sum())
                 lo, hi = V.min(axis=0).tolist(), V.max(axis=0).tolist()
             else:
                 volume = 0.0
@@ -274,7 +275,7 @@ class TriangleMesh:
                         key = p * n + q if p < q else q * n + p
                         count[key] = count.get(key, 0) + 1
                 volume /= 6.0
-                open_edges = sum(1 for c in count.values() if c == 1)
+                open_edges = sum(1 for c in count.values() if c % 2 == 1)
                 lo, hi = [min(v[k::3]) for k in range(3)], [max(v[k::3]) for k in range(3)]
             self._stats = {"volume": volume, "open_edges": open_edges, "min": lo, "max": hi}
             return self._stats

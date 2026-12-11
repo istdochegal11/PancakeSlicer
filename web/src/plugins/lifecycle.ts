@@ -5,7 +5,7 @@ import { findProfile } from '../profiles/identity';
 import { documentGeneration, onLeaveDocument, subscribeHistory } from '../state/history';
 import { getState, subscribeStore, type PlateObject, type State } from '../state/store';
 import * as api from './api';
-import { pluginEvent } from './state';
+import { pluginEvent, setContextFlusher } from './state';
 
 const stem = (name: string) => name.replace(/\.(stl|obj|3mf|drc|step|stp)$/i, '');
 export function projectInfo(s = getState()): api.ProjectInfo {
@@ -14,7 +14,8 @@ export function projectInfo(s = getState()): api.ProjectInfo {
 }
 const projectContext = () => { const { id, name } = projectInfo(); return { id, name }; };
 
-let rev = 0, revKey: unknown[] = [];
+// starts at the clock so a reloaded tab never repeats a revision the host has already cached a model for
+let rev = Date.now(), revKey: unknown[] = [];
 function revision(s: State) {
   const key = [documentGeneration(), s.objects, s.projectPlates, s.plateIndex, s.printer, s.process, s.records, s.dirty, s.filamentEdits,
     s.projectPresets, s.projectSlotValues, s.projectSlots, s.projectMaterials, s.projectName];
@@ -22,18 +23,26 @@ function revision(s: State) {
   return rev;
 }
 
-let reported = '', contextTimer = 0;
+let reported = '', contextTimer = 0, posted: Promise<void> = Promise.resolve();
+function postContext(force: boolean) {
+  const s = getState();
+  const body = { printer: findProfile(s, 'machine', s.printer)?.id ?? s.printer, process: findProfile(s, 'process', s.process)?.id ?? s.process,
+    plate: Math.max(0, s.plateIndex - 1), project: projectInfo(s), rev: revision(s) };
+  const key = JSON.stringify(body);
+  if (!force && key === reported) return posted;
+  reported = key;
+  posted = api.reportContext(body).then(() => {}, () => { reported = ''; });
+  return posted;
+}
 export function reportContext(force = false) {
   clearTimeout(contextTimer);
-  contextTimer = window.setTimeout(() => {
-    const s = getState();
-    const body = { printer: findProfile(s, 'machine', s.printer)?.id ?? s.printer, process: findProfile(s, 'process', s.process)?.id ?? s.process,
-      plate: Math.max(0, s.plateIndex - 1), project: projectInfo(s), rev: revision(s) };
-    const key = JSON.stringify(body);
-    if (!force && key === reported) return;
-    reported = key;
-    void api.reportContext(body).catch(() => { reported = ''; });
-  }, force ? 0 : 400);
+  contextTimer = window.setTimeout(() => void postContext(force), force ? 0 : 400);
+}
+// A plugin handling ObjectAdded may call orca.host.model() at once, so lifecycle events wait for the context
+// (and its revision) to reach the server instead of the 400 ms debounce.
+function flushContext() {
+  clearTimeout(contextTimer);
+  return postContext(false);
 }
 
 interface Seen { o: PlateObject; index: number; pose: string; spec: string }
@@ -108,6 +117,7 @@ let started = false, dirty = false;
 export function startLifecycle() {
   if (started) return;
   started = true;
+  setContextFlusher(flushContext);
   baseline();
   dirty = projectInfo().dirty;
   reportContext(true);

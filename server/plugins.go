@@ -61,6 +61,9 @@ type pluginHost struct {
 	current pluginContext
 	poke    chan struct{}
 
+	fireOnce  sync.Once
+	fireQueue chan firedEvent
+
 	extrasOnce sync.Once
 	extra      *pluginExtras
 }
@@ -77,6 +80,9 @@ type pluginContext struct {
 	Plate   int           `json:"plate"`
 	Project pluginProject `json:"project"`
 	Rev     int64         `json:"rev"`
+	// Seq is the server's own count of context changes. The browser's rev restarts with every tab and
+	// world.update snapshots can arrive after a newer context.rev, so the host trusts only the highest seq.
+	Seq int64 `json:"seq"`
 }
 
 var (
@@ -472,23 +478,29 @@ func (h *pluginHost) updateContext(change func(*pluginContext) pluginContext) bo
 	h.ctxMu.Lock()
 	previous := h.current
 	c := change(&previous)
-	changed := h.current != c
+	c.Seq = previous.Seq
+	changed := previous != c
+	if changed {
+		c.Seq++
+	}
 	h.current = c
-	h.ctxMu.Unlock()
 	if changed {
 		same, next := previous, c
-		same.Rev, next.Rev = 0, 0
+		same.Rev, next.Rev, same.Seq, next.Seq = 0, 0, 0, 0
 		if same == next {
-			b, _ := json.Marshal(map[string]int64{"rev": c.Rev})
+			// only the document changed: tell the host without rebuilding the whole world snapshot. The host
+			// keeps the highest seq, so this may race world.update and other context.rev messages.
+			h.ctxMu.Unlock()
+			b, _ := json.Marshal(map[string]int64{"rev": c.Rev, "seq": c.Seq})
 			_ = h.send(pluginMessage{Method: "context.rev", Params: b})
 			return true
 		}
+	}
+	h.ctxMu.Unlock()
+	if changed {
 		h.wake()
 		if c.Printer != "" && previous.Printer != c.Printer {
 			h.fire("DeviceSelected", map[string]any{"device_id": c.Printer, "name": h.s.libraryName("printers", c.Printer), "previous_name": h.s.libraryName("printers", previous.Printer)})
-		}
-		if previous.Project.Dirty != c.Project.Dirty && previous.Project.ID == c.Project.ID {
-			h.fire("ProjectDirtyChanged", map[string]any{"name": c.Project.Name, "id": c.Project.ID, "dirty": c.Project.Dirty})
 		}
 		if previous.Printer != "" && c.Printer != "" && previous.Printer != c.Printer {
 			h.fire("PresetSelected", map[string]any{"name": h.s.libraryName("printers", c.Printer), "msg": "printer", "previous_name": h.s.libraryName("printers", previous.Printer)})
@@ -513,12 +525,29 @@ func (h *pluginHost) wake() {
 	}
 }
 
+type firedEvent struct {
+	event string
+	ctx   map[string]any
+}
+
+// fire queues a lifecycle event; one goroutine delivers them so plugins see them in the order they happened
+// (a goroutine per event let GCodeExportFinished overtake GCodeExportStarted).
 func (h *pluginHost) fire(event string, ctx map[string]any) {
-	go func() {
-		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		h.call(c, "lifecycle.fire", map[string]any{"event": event, "ctx": ctx}, nil)
-	}()
+	h.fireOnce.Do(func() {
+		h.fireQueue = make(chan firedEvent, 256)
+		go func() {
+			for e := range h.fireQueue {
+				c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				h.call(c, "lifecycle.fire", map[string]any{"event": e.event, "ctx": e.ctx}, nil)
+				cancel()
+			}
+		}()
+	})
+	select {
+	case h.fireQueue <- firedEvent{event, ctx}:
+	default:
+		log.Printf("plugins: lifecycle queue full, dropping %s", event)
+	}
 }
 
 func (h *pluginHost) worldLoop() {

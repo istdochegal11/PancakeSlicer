@@ -762,10 +762,10 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 	for _, t := range amsMapping {
 		options.useAMS = options.useAMS || t >= 0
 	}
-	go s.runSend(ctx, stopTimeout, j, t, p, f, client, options, resend)
 	if pluginSendStarted != nil {
 		pluginSendStarted(j, view)
 	}
+	go s.runSend(ctx, stopTimeout, j, t, p, f, client, options, resend)
 	w.Header().Set("Location", "/api/jobs/"+j.ID+"/send")
 	writeJSON(w, 202, &view)
 }

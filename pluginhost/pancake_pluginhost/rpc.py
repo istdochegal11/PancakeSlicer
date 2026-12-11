@@ -1,5 +1,6 @@
 import itertools
 import json
+import math
 import logging
 import os
 import sys
@@ -24,6 +25,16 @@ def jsonable(value):
     return str(value)
 
 
+def _finite(value):
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_finite(v) for v in value]
+    return value
+
+
 class Channel:
     def __init__(self, handlers, workers=32):
         self._handlers = handlers
@@ -45,7 +56,12 @@ class Channel:
         threading.Thread(target=self._read_loop, name="rpc-reader", daemon=True).start()
 
     def _send(self, message):
-        data = json.dumps(message, ensure_ascii=False, default=jsonable, separators=(",", ":")).encode("utf-8") + b"\n"
+        try:
+            text = json.dumps(message, ensure_ascii=False, default=jsonable, separators=(",", ":"), allow_nan=False)
+        except ValueError:
+            # NaN/Infinity from a plugin: Go's decoder rejects them, so send null like JSON.stringify would
+            text = json.dumps(_finite(json.loads(json.dumps(message, default=jsonable))), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        data = text.encode("utf-8") + b"\n"
         with self._write_lock:
             try:
                 view = memoryview(data)

@@ -4,7 +4,7 @@ import { joinParts } from '../separator';
 import { Check } from '../components/Check';
 import { Modal, ModalBody, ModalFooter, ModalTitle } from '../components/Modal';
 import { cancelScript, failure, installPlugin, readConfig, removePlugin, rescan, runScript, saveConfig, setCapability, type Capability, type CapabilityConfig, type FileOffer, type Plugin, type ScriptResult } from './api';
-import { deliver, dropFrame, reply } from './bridge';
+import { dropFrame, reply } from './bridge';
 import { FrameView } from './PluginFrame';
 import { addLog, addOffer, downloadOffer, isProjectOffer, offerUrl, openOffer, pluginName, refresh, reloadPages, usePlugins } from './state';
 import './plugins.css';
@@ -38,8 +38,7 @@ function ConfigFrame({ plugin, cap, html, config, defaults, onSaved }: { plugin:
     if (r.ok === false) throw new Error('The plugin didn\'t accept this configuration.');
     const saved = parsed(value);
     onSaved(saved);
-    reply(key, id, { result: saved });
-    deliver(key, { __orcaConfig: saved });
+    reply(key, id, { result: saved }); // the bridge hands this to every onConfig handler
   }).catch((e: unknown) => reply(key, id, { error: e instanceof Error ? e.message : String(e) }));
   return <div className="plugin-config-frame"><FrameView frameKey={key} html={doc} title={`${cap} settings`} onEvent={(kind, data, id) => {
     if (kind === 'getConfig') reply(key, id, { result: parsed(current.current) });
@@ -66,7 +65,8 @@ function ConfigEditor({ plugin, cap }: { plugin: string; cap: string }) {
   const save = () => run('Saving…', 'Couldn\'t save the configuration', async () => {
     const value: unknown = JSON.parse(text);
     if ((await saveConfig(plugin, cap, value)).ok === false) throw new Error('The plugin didn\'t accept this configuration.');
-    setData({ ...data, config: value });
+    // fresh html too: the plugin's settings page starts from the config baked into it
+    setData(await readConfig(plugin, cap).catch(() => ({ ...data, config: value })));
     setSaved(true);
   }, false);
   return <div className="plugin-config">

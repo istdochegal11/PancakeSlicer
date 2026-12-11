@@ -42,6 +42,8 @@ def requirements(plugin):
     out = []
     for req in plugin.dependencies or []:
         req = str(req).strip()
+        if req.startswith("-") or any(ord(ch) < 32 for ch in req):
+            raise RuntimeError(f"Invalid plugin dependency {req!r}: only package requirements are allowed")
         if req and not EXTRA.search(req) and req not in out and not _satisfied(req):
             out.append(req)
     return out
@@ -90,7 +92,7 @@ def ensure(plugin, work_dir):
     links = []
     if any(f.endswith(".whl") and os.path.join(plugin.folder, f) != plugin.entry for f in os.listdir(plugin.folder)):
         links = ["--find-links", plugin.folder]
-    cmd = pip + ["install", "--disable-pip-version-check", "--no-input", "--target", tmp] + links + reqs
+    cmd = pip + ["install", "--disable-pip-version-check", "--no-input", "--target", tmp] + links + ["--"] + reqs
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP")}
     env.update({"PIP_NO_INPUT": "1", "PYTHONNOUSERSITE": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1"})
     log.info("%s: installing dependencies %s", plugin.key, ", ".join(reqs))

@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import threading
 import time
 import traceback
@@ -24,6 +25,7 @@ NO_CLIENT = {"ok": "ok", "ok_cancel": "cancel", "yes_no": "no", "yes_no_cancel":
 ICONS = ("info", "warning", "error", "question")
 DIALOG_TIMEOUT = 15 * 60
 PRESET_META = ("name", "from", "inherits", "version", "setting_id", "instantiation", "type", "is_custom_defined", "base_id", "filament_settings_id", "user_id", "updated_time")
+MAX_OFFER_COPY = 1 << 30
 OFFER_DEDUPE = 30.0
 
 
@@ -45,6 +47,13 @@ class Surface:
 
     def public(self):
         return {"id": self.id, "kind": self.kind, "plugin": self.plugin_key, "title": self.title, "width": self.width, "height": self.height, "modal": self.modal, "dock": self.dock}
+
+
+def _seq(current):
+    try:
+        return int(current.get("seq") or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 class Backend:
@@ -105,15 +114,21 @@ class Backend:
         with self._world_lock:
             if data.get("options"):
                 self._options = Options(data["options"])
+            old = (self._world or {}).get("current") or {}
+            new = data.get("current") or {}
+            if _seq(old) > _seq(new):
+                # a snapshot taken before a newer context.rev: keep the newer document revision
+                data = {**data, "current": {**new, "rev": old.get("rev"), "seq": old.get("seq")}}
             self._world = data
             self._world_view = None
 
-    def set_rev(self, rev):
+    def set_rev(self, rev, seq):
         with self._world_lock:
             if self._world is not None:
                 current = dict(self._world.get("current") or {})
-                current["rev"] = rev
-                self._world = {**self._world, "current": current}
+                if _seq(current) < _seq({"seq": seq}):
+                    current["rev"], current["seq"] = rev, seq
+                    self._world = {**self._world, "current": current}
 
     def world(self):
         with self._world_lock:
@@ -406,6 +421,12 @@ class Backend:
             root = os.path.realpath(self.paths.root)
             path = real
             if not real.startswith(root + os.sep):
+                # outside the data folder only scratch files are copied over, and only up to a size
+                temp = os.path.realpath(tempfile.gettempdir())
+                if not real.startswith(temp + os.sep):
+                    raise ValueError("only files in the plugin data folder or the temp folder can be offered")
+                if st.st_size > MAX_OFFER_COPY:
+                    raise ValueError(f"the file is larger than {MAX_OFFER_COPY >> 20} MB")
                 folder = os.path.join(self.paths.run, "offers", f"{int(time.time() * 1000)}-{self._next()}")
                 os.makedirs(folder, exist_ok=True)
                 path = os.path.join(folder, os.path.basename(real))

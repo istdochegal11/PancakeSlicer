@@ -68,6 +68,12 @@ func (h *pluginHost) underData(path string) (string, error) {
 	if !strings.HasPrefix(real, root+string(os.PathSeparator)) {
 		return "", errors.New("the file is outside the plugin data folder")
 	}
+	// the host's own state is no plugin output: registry files at the top, plugin settings and install state
+	rel, _ := filepath.Rel(root, real)
+	if filepath.Base(real) == ".install_state.json" || rel == "bundles.json" || rel == "bundle-colours.json" ||
+		rel == filepath.Join("OrcaSlicer", "orca_plugins", "config.json") {
+		return "", errors.New("that file belongs to PancakeSlicer, not to a plugin")
+	}
 	return real, nil
 }
 
@@ -115,7 +121,8 @@ func (h *pluginHost) exportProject(ctx context.Context) (map[string]any, error) 
 	x.mu.Lock()
 	x.seq++
 	id := fmt.Sprintf("e%d", x.seq)
-	ch := make(chan projectExportReply, 1)
+	asked := h.clientCount()
+	ch := make(chan projectExportReply, asked+1)
 	x.exports[id] = ch
 	x.mu.Unlock()
 	defer func() {
@@ -124,14 +131,35 @@ func (h *pluginHost) exportProject(ctx context.Context) (map[string]any, error) 
 		x.mu.Unlock()
 	}()
 	h.broadcast(map[string]any{"kind": "project_export", "id": id})
+	// Every open tab may answer; an empty tab answering first must not hide the tab that has the project.
 	var reply projectExportReply
-	select {
-	case reply = <-ch:
-	case <-ctx.Done():
-		return nil, errors.New("the browser didn't export the project in time")
-	}
-	if reply.Error != "" {
-		return nil, errors.New(reply.Error)
+	failed, firstErr := 0, ""
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+wait:
+	for {
+		select {
+		case r := <-ch:
+			if r.Error == "" {
+				reply = r
+				break wait
+			}
+			if failed++; firstErr == "" {
+				firstErr = r.Error
+			}
+			if failed >= asked {
+				return nil, errors.New(firstErr)
+			}
+		case <-tick.C:
+			if h.clientCount() == 0 {
+				return nil, errors.New("PancakeSlicer was closed in the browser before the project was exported")
+			}
+		case <-ctx.Done():
+			if firstErr != "" {
+				return nil, errors.New(firstErr)
+			}
+			return nil, errors.New("the browser didn't export the project in time")
+		}
 	}
 	j := h.s.jobs.Get(reply.Job)
 	if j == nil {
@@ -140,7 +168,7 @@ func (h *pluginHost) exportProject(ctx context.Context) (map[string]any, error) 
 	if j.AwaitFinished(ctx) != StateDone {
 		return nil, errors.New("the project export failed")
 	}
-	dir := filepath.Join(h.dataDir, "run", "project")
+	dir := filepath.Join(h.dataDir, "run", "exports")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
@@ -191,7 +219,17 @@ func (s *Server) pluginFileDownload(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "unknown_api_endpoint")
 		return
 	}
-	f, err := os.Open(offer.path)
+	// the plugin may have swapped the file for a link since offering it
+	real, err := s.plugins.underData(offer.path)
+	if err != nil || real != offer.path {
+		pluginFail(w, 410, "file_gone", errors.New("The plugin's file is gone."))
+		return
+	}
+	if st, err := os.Lstat(real); err != nil || !st.Mode().IsRegular() {
+		pluginFail(w, 410, "file_gone", errors.New("The plugin's file is gone."))
+		return
+	}
+	f, err := os.Open(real)
 	if err != nil {
 		pluginFail(w, 410, "file_gone", errors.New("The plugin's file is gone."))
 		return
