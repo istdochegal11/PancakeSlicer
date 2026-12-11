@@ -415,6 +415,11 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
 	w.Header().Set("Content-Type", "application/octet-stream")
+	if r.URL.Query().Get("export") == "1" {
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeContent(w, r, name, time.Time{}, f)
+		return
+	}
 	if strings.HasSuffix(path, ".3mf") || r.Header.Get("Range") != "" {
 		http.ServeContent(w, r, st.Name(), st.ModTime(), f)
 		return

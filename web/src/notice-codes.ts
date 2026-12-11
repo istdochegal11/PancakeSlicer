@@ -10,6 +10,7 @@ interface Notice {
   interrupt?: boolean;
 }
 
+const pluginLine = (plugin: Param, text: Param) => String(text).toLowerCase().startsWith(`${String(plugin).toLowerCase()}:`) ? String(text) : `${plugin}: ${text}`;
 export const NOTICES = {
   access_token_needed: { kind: 'error', text: () => `Access token needed` },
   server_storage_full: { kind: 'error', text: () => `Oops! Server storage is full` },
@@ -197,9 +198,9 @@ export const NOTICES = {
   undo_save_as_failed: { kind: 'error', text: (p: { detail: Param }) => `${p.detail}` },
   resume_orphaned_failed: { kind: 'error', text: (p: { detail: Param }) => `${p.detail}` },
   slot_write_not_saved: { kind: 'error', text: (p: { label: Param; detail: Param }) => `${p.label} wasn't saved: ${p.detail}` },
-  plugin_info: { kind: 'info', interrupt: true, text: (p: { plugin: Param; text: Param }) => `${p.plugin}: ${p.text}` },
-  plugin_warning: { kind: 'warning', text: (p: { plugin: Param; text: Param }) => `${p.plugin}: ${p.text}` },
-  plugin_error: { kind: 'error', text: (p: { plugin: Param; text: Param }) => `${p.plugin}: ${p.text}` },
+  plugin_info: { kind: 'info', interrupt: true, text: (p: { plugin: Param; text: Param }) => pluginLine(p.plugin, p.text) },
+  plugin_warning: { kind: 'warning', text: (p: { plugin: Param; text: Param }) => pluginLine(p.plugin, p.text) },
+  plugin_error: { kind: 'error', text: (p: { plugin: Param; text: Param }) => pluginLine(p.plugin, p.text) },
   plugin_open_url: { kind: 'info', interrupt: true, ms: 20_000, text: (p: { plugin: Param; url: Param }) => `${p.plugin} wants to open ${p.url}` },
 } satisfies Record<string, Notice>;
 

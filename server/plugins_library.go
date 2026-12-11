@@ -57,6 +57,18 @@ func (s *Server) bundleRegistry() map[string]map[string]string {
 	return out
 }
 
+func (s *Server) bundleColoursPath() string {
+	return filepath.Join(s.cfg.DataDir, "plugins", "bundle-colours.json")
+}
+
+func (s *Server) bundleColours() map[string]string {
+	out := map[string]string{}
+	if b, err := os.ReadFile(s.bundleColoursPath()); err == nil {
+		json.Unmarshal(b, &out)
+	}
+	return out
+}
+
 func (s *Server) saveBundleRegistry(reg map[string]map[string]string) error {
 	b, err := json.MarshalIndent(reg, "", " ")
 	if err != nil {
@@ -120,7 +132,7 @@ func (s *Server) pluginWorld(current pluginContext) (map[string]any, error) {
 			library[k] = json.RawMessage("[]")
 		}
 	}
-	return map[string]any{"current": current, "library": library, "connections": connections, "bundles": s.bundleRegistry(), "options": s.pluginOptionTypes()}, nil
+	return map[string]any{"current": current, "library": library, "connections": connections, "bundles": s.bundleRegistry(), "colours": s.bundleColours(), "options": s.pluginOptionTypes()}, nil
 }
 
 func (s *Server) mutateLibrary(apply func(doc map[string]json.RawMessage) error) error {
@@ -341,6 +353,7 @@ func (s *Server) pluginSyncBundle(bundle string, presets []bundlePreset) (map[st
 		known = map[string]string{}
 	}
 	next := map[string]string{}
+	colours := s.bundleColours()
 	err := s.mutateLibrary(func(doc map[string]json.RawMessage) error {
 		filaments, err := records(doc, "filaments")
 		if err != nil {
@@ -379,6 +392,9 @@ func (s *Server) pluginSyncBundle(bundle string, presets []bundlePreset) (map[st
 					bumpRevision(f)
 				}
 				next[p.Name] = id
+				if validHexColour(p.Colour) {
+					colours[id] = strings.ToUpper(p.Colour)
+				}
 				continue
 			}
 			name := p.Name
@@ -395,6 +411,9 @@ func (s *Server) pluginSyncBundle(bundle string, presets []bundlePreset) (map[st
 			filaments = append(filaments, rec)
 			byID[id] = rec
 			next[p.Name] = id
+			if validHexColour(p.Colour) {
+				colours[id] = strings.ToUpper(p.Colour)
+			}
 		}
 		for name, id := range known {
 			if next[name] != "" {
@@ -422,6 +441,9 @@ func (s *Server) pluginSyncBundle(bundle string, presets []bundlePreset) (map[st
 	}
 	if err := s.saveBundleRegistry(reg); err != nil {
 		return nil, err
+	}
+	if b, err := json.MarshalIndent(colours, "", " "); err == nil {
+		writeFileAtomic(s.bundleColoursPath(), append(b, '\n'))
 	}
 	if s.plugins != nil {
 		s.plugins.wake()

@@ -101,6 +101,7 @@ class WorldView:
         self.lib_processes = [p for p in lib.get("processes") or [] if not p.get("archived")]
         self.connections = self.data.get("connections") or {}
         self.bundles = self.data.get("bundles") or {}
+        self.colours = self.data.get("colours") or {}
         self.bundle_of = {}
         for bundle, names in self.bundles.items():
             for name, fid in names.items():
@@ -226,6 +227,9 @@ class WorldView:
         return PresetBundle(prints, printers, filaments, list(self.slot_names), full)
 
     def default_colour(self, name):
+        fid = self.filament_ids.get(name)
+        if fid and re.fullmatch(r"#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?", self.colours.get(fid, "")):
+            return self.colours[fid]
         p = next((x for x in reversed(self.filaments) if x.name == name), None)
         if p is None:
             return ""

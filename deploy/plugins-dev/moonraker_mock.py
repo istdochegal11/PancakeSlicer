@@ -1,4 +1,5 @@
 import json
+import re
 import os
 import sys
 import threading
@@ -360,6 +361,8 @@ def file_metadata(args):
     raise MoonrakerError(404, f"Metadata not available for <{filename}>")
 
 
+UPLOADS = []
+
 ROUTES = {
     "/server/info": {"GET": server_info},
     "/printer/info": {"GET": printer_info},
@@ -429,6 +432,15 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             raise MoonrakerError(400, "Malformed JSON body") from None
 
+    def upload(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length > 0 else b""
+        match = re.search(rb'filename="([^"]+)"', raw)
+        name = match.group(1).decode("utf-8", "replace") if match else "upload.gcode"
+        UPLOADS.append({"filename": name, "bytes": len(raw), "spooler_marked": b"Spooler" in raw[-4096:]})
+        print(f"upload {name}: {len(raw)} bytes", file=sys.stderr, flush=True)
+        return {"item": {"path": name, "root": "gcodes"}, "action": "create_file", "print_started": False}
+
     def handle_request(self, method):
         parts = urllib.parse.urlsplit(self.path)
         if API_KEY and self.headers.get("X-Api-Key") != API_KEY:
@@ -436,6 +448,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             args = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+            if parts.path == "/server/files/upload" and method == "POST":
+                self.send_json(201, {"result": self.upload()})
+                return
             body = self.read_body() if method == "POST" else {}
             if parts.path == "/server/jsonrpc" and method == "POST":
                 self.send_json(200, jsonrpc(body))
