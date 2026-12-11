@@ -43,6 +43,7 @@ type Server struct {
 	fontsErr      error
 	filamentSlots *filamentSlotStore
 	userHeadsMu   sync.Mutex
+	plugins       *pluginHost
 }
 
 func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handler {
@@ -79,6 +80,11 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 		s.library.reportLoad()
 	}
 	s.reconcileStoredConnections("startup")
+	if c.Plugins {
+		s.plugins = newPluginHost(s)
+		s.wirePluginJobs()
+		log.Printf("plugins: enabled; data in %s", s.plugins.dataDir)
+	}
 	desktopReadyNonce := os.Getenv("ORCA_DESKTOP_READY_NONCE")
 	healthProbe := jobs.cfg.NativeHealth
 	mux := http.NewServeMux()
@@ -169,6 +175,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	mux.HandleFunc("GET /api/emboss-fonts", s.embossFonts)
 	mux.HandleFunc("GET /api/user-heads", s.listUserHeads)
 	mux.HandleFunc("POST /api/user-heads", s.saveUserHead)
+	s.pluginRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "unknown_api_endpoint") })
 	mux.HandleFunc("GET /api/boot", s.getBoot)
 	mux.HandleFunc("POST /api/slot-offer", s.postSlotOffer)
@@ -374,6 +381,21 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		path, name = j.PiecePath(side), outputBase(j.Request)+"."+side+".stl"
+	}
+	if r.URL.Query().Get("export") == "1" && j.Request.MeshOp == "" && j.Request.Cut == "" {
+		processed, cleanup, err := s.postProcess(r.Context(), j, "File", name)
+		var pipeline *pluginPipelineError
+		switch {
+		case errors.As(err, &pipeline):
+			writeJSON(w, 409, map[string]string{"error": "A plugin stopped the export: " + pipeline.message, "code": "plugin_post_process_failed"})
+			return
+		case err != nil:
+			fail(w, 500, "http_internal", "plugin post-processing failed: "+err.Error())
+			return
+		case processed != "":
+			path = processed
+			defer cleanup()
+		}
 	}
 	f, err := os.Open(path)
 	if err != nil {

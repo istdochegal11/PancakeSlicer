@@ -59,6 +59,8 @@ type Config struct {
 	PrinterStore          *printerStore
 	Options               *cachedResponse
 	Engine                EngineBuild
+	Plugins               bool
+	Python                string
 }
 
 func env(key, def string) string {
@@ -122,6 +124,8 @@ func parseConfig(flags *flag.FlagSet, args []string) Config {
 	flags.StringVar(&c.ReleaseFeed, "release-feed", env("ORCA_WEB_RELEASE_FEED", ""), "GitHub owner/repo whose latest release the update notice offers; empty offers none (ORCA_WEB_RELEASE_FEED)")
 	flags.StringVar(&c.ReleaseToken, "release-token", env("ORCA_WEB_RELEASE_TOKEN", ""), "token for a private -release-feed, sent only to GitHub's API (ORCA_WEB_RELEASE_TOKEN)")
 	proxies := flags.String("trusted-proxies", env("ORCA_WEB_TRUSTED_PROXIES", ""), "comma-separated trusted proxy CIDRs (ORCA_WEB_TRUSTED_PROXIES)")
+	flags.BoolVar(&c.Plugins, "plugins", envBool("ORCA_WEB_PLUGINS"), "run OrcaSlicer 2.5 Python plugins in a supervised child process; plugins are arbitrary code with this service's rights (ORCA_WEB_PLUGINS)")
+	flags.StringVar(&c.Python, "python", env("ORCA_WEB_PYTHON", "/opt/python/bin/python3"), "Python 3.12 interpreter for plugins (ORCA_WEB_PYTHON)")
 	allowedHosts := flags.String("allowed-hosts", env("ORCA_WEB_ALLOWED_HOSTS", ""), "comma-separated host names accepted in Host headers without a token (ORCA_WEB_ALLOWED_HOSTS)")
 	if err := flags.Parse(args); err != nil {
 		log.Fatal(err)

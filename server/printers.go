@@ -692,7 +692,19 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "too_many_print_uploads")
 		return
 	}
-	f, err := os.Open(j.OutputPath(j.Request.Output))
+	sendPath := j.OutputPath(j.Request.Output)
+	if processed, _, err := s.postProcess(r.Context(), j, orcaHostNames[p.Kind], filename); err != nil {
+		var pipeline *pluginPipelineError
+		if errors.As(err, &pipeline) {
+			writeJSON(w, 409, map[string]string{"error": "A plugin stopped the upload: " + pipeline.message, "code": "plugin_post_process_failed"})
+			return
+		}
+		fail(w, 500, "http_internal", "plugin post-processing failed: "+err.Error())
+		return
+	} else if processed != "" {
+		sendPath = processed
+	}
+	f, err := os.Open(sendPath)
 	if err != nil {
 		fail(w, 404, "download_link_has_expired")
 		return

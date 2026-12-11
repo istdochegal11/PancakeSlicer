@@ -806,6 +806,9 @@ func (m *JobManager) toolArgs(j *Job) []string {
 	} else {
 		args = append(args, "--json", j.OutputPath("json"), "-o", j.OutputPath("gcode"))
 		args = append(args, "--surface-grid")
+		if m.cfg.Plugins {
+			args = append(args, "--config-out", pluginConfigPath(j))
+		}
 	}
 	if r.Output == "gcode.3mf" {
 		args = append(args, "--gcode-3mf", j.OutputPath("gcode.3mf"))
@@ -850,6 +853,12 @@ func (m *JobManager) run(ctx context.Context, j *Job) {
 	if j.Request.SupportFins {
 		m.runSupportFins(ctx, j)
 		return
+	}
+	if pluginJobStarted != nil {
+		pluginJobStarted(j)
+	}
+	if pluginJobFinished != nil {
+		defer pluginJobFinished(j)
 	}
 	if ctx.Err() != nil {
 		j.setState(StateInterrupted, "worker interrupted before preparation")
