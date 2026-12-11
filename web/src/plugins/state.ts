@@ -1,20 +1,19 @@
 import { useSyncExternalStore } from 'react';
 import { DEMO } from '../demo/config';
 import { subscribeAccess } from '../api/access';
-import { findProfile } from '../profiles/identity';
-import { getState, setState, subscribeStore, toast, type State } from '../state/store';
+import { getState, setState, toast } from '../state/store';
 import * as api from './api';
 import { deliver, dropFrame, type FrameHandler } from './bridge';
-import type { MessageBox, Overview, PluginEvent, Progress, Surface } from './api';
+import type { FileOffer, Lifecycle, LifecycleContext, MessageBox, Overview, PluginEvent, Progress, Surface } from './api';
 
 export interface LogLine { at: number; level: string; plugin: string; text: string }
 export type OpenSurface = Surface & { shown: boolean };
 export interface PluginsState extends Overview {
   active: string | null; opened: string[]; reload: number;
-  surfaces: OpenSurface[]; dialogs: MessageBox[]; progress: (Progress & { canceling?: boolean })[]; logs: LogLine[];
+  surfaces: OpenSurface[]; dialogs: MessageBox[]; progress: (Progress & { canceling?: boolean })[]; logs: LogLine[]; offers: FileOffer[];
 }
 
-let state: PluginsState = { enabled: false, running: false, error: '', plugins: [], pages: [], active: null, opened: [], reload: 0, surfaces: [], dialogs: [], progress: [], logs: [] };
+let state: PluginsState = { enabled: false, running: false, error: '', plugins: [], pages: [], active: null, opened: [], reload: 0, surfaces: [], dialogs: [], progress: [], logs: [], offers: [] };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<PluginsState> | ((s: PluginsState) => Partial<PluginsState>)) => {
   state = { ...state, ...(typeof patch === 'function' ? patch(state) : patch) };
@@ -63,6 +62,32 @@ export function offerUrl(url: unknown, plugin: string) {
   toast('plugin_open_url', { plugin: pluginName(plugin), url: target.href }, { action: { label: 'Open', urgent: true, run: () => void window.open(target.href, '_blank', 'noopener,noreferrer') } });
 }
 
+let live = false, events: Promise<unknown> = Promise.resolve();
+export function pluginEvent(event: Lifecycle, ctx: LifecycleContext = {}) {
+  if (live) events = events.then(() => api.lifecycleEvent(event, ctx)).catch(() => {});
+}
+
+const fileKind = (k: unknown): FileOffer['kind'] => k === 'model' || k === 'gcode' ? k : 'other';
+async function fetchOffer(o: FileOffer) {
+  try { return await api.readFile(o.id); } catch (e) { failed(o.plugin)(e); return null; }
+}
+export async function downloadOffer(o: FileOffer) {
+  const blob = await fetchOffer(o);
+  if (!blob) return;
+  const href = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = href; a.download = o.name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 60000);
+}
+export async function addOffer(o: FileOffer) {
+  const blob = await fetchOffer(o);
+  if (blob) await (await import('../actions')).importFiles([new File([blob], o.name, { type: blob.type })]);
+}
+function offerFile(o: FileOffer) {
+  set((s) => ({ offers: [...s.offers.filter((x) => x.id !== o.id), o].slice(-20) }));
+  const add = o.kind === 'model' ? { label: 'Add to plate', run: () => void addOffer(o) } : undefined;
+  toast('plugin_file_offer', { plugin: pluginName(o.plugin), name: o.name }, { action: { label: 'Download', urgent: true, run: () => void downloadOffer(o), extra: add } });
+}
+
 function closeSurface(id: string) {
   dropFrame(`surface:${id}`);
   set((s) => ({ surfaces: s.surfaces.filter((x) => x.id !== id) }));
@@ -106,7 +131,7 @@ function receive(e: PluginEvent) {
   switch (e.kind) {
     case 'hello': {
       if (fresh) fresh = false; else void refresh().catch(() => {});
-      reportContext(true);
+      link?.reportContext(true);
       const listed = e.surfaces ?? [];
       for (const s of state.surfaces) if (!listed.some((x) => x.id === s.id)) dropFrame(`surface:${s.id}`);
       return set({ surfaces: listed.map((x) => ({ ...x, shown: !x.hidden })), dialogs: e.dialogs ?? [], progress: e.progress ?? [] });
@@ -138,6 +163,9 @@ function receive(e: PluginEvent) {
     case 'plugins': return void refresh().catch(() => {});
     case 'select_printer': return void import('../components/PresetCombo').then((m) => m.requestPreset('machine', 0, e.printer));
     case 'log': return addLog(e.level, e.plugin, e.text);
+    case 'project_export': return void import('./requests').then((m) => m.answerExport(e.id));
+    case 'file_offer': return offerFile({ id: e.id, plugin: e.plugin, name: e.name, size: e.size, kind: fileKind(e.file_kind ?? e.type), at: Date.now() });
+    case 'preset_edit': return void import('./requests').then((m) => m.applyPresetEdit(e)).catch((error: unknown) => addLog('error', e.plugin ?? '', errorText(error)));
   }
 }
 
@@ -160,32 +188,14 @@ function connect() {
   };
 }
 
-let reported = '', contextTimer = 0;
-function reportContext(force = false) {
-  clearTimeout(contextTimer);
-  contextTimer = window.setTimeout(() => {
-    const s = getState();
-    const printer = findProfile(s, 'machine', s.printer)?.id ?? s.printer, process = findProfile(s, 'process', s.process)?.id ?? s.process;
-    const key = `${printer}\n${process}`;
-    if (!force && key === reported) return;
-    reported = key;
-    void api.reportContext(printer, process).catch(() => { reported = ''; });
-  }, force ? 0 : 400);
-}
-
-let fresh = false;
+let fresh = false, link: typeof import('./lifecycle') | null = null;
 function begin() {
   fresh = true;
+  live = true;
   connect();
   window.addEventListener('pageshow', (e) => { if (e.persisted) connect(); });
   window.addEventListener('online', () => { if (!source) connect(); });
-  let last: Pick<State, 'printer' | 'process' | 'records'> = getState();
-  subscribeStore(() => {
-    const s = getState();
-    if (s.printer === last.printer && s.process === last.process && s.records === last.records) return;
-    last = s;
-    reportContext();
-  });
+  void import('./lifecycle').then((m) => { link = m; m.startLifecycle(); });
 }
 
 let phase: 'idle' | 'loading' | 'waiting' | 'done' = 'idle', wait = 2000, retryTimer = 0;

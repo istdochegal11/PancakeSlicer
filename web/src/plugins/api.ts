@@ -13,6 +13,11 @@ export interface MessageBox { id: string; text: string; title: string; buttons: 
 export interface Progress { id: string; title?: string; message?: string; maximum?: number; value?: number; can_abort?: boolean }
 export interface CapabilityConfig { config: unknown; default: unknown; version: string; has_ui: boolean; html: string }
 export interface ScriptResult { status: string; message: string }
+export interface ProjectInfo { id: string; name: string; dirty: boolean }
+export interface FileOffer { id: string; plugin: string; name: string; size: number; kind: 'model' | 'gcode' | 'other'; at: number }
+export type Lifecycle = 'NewProject' | 'ProjectOpened' | 'ProjectBeforeSave' | 'ProjectAfterSave' | 'ProjectClosed' | 'ProjectDirtyChanged'
+  | 'PlateCreated' | 'PlateDeleted' | 'PlateSelected' | 'PlateRenamed' | 'ObjectAdded' | 'ObjectDeleted' | 'ObjectRenamed' | 'ObjectChanged' | 'ObjectTransformed';
+export interface LifecycleContext { name?: string; index?: number; id?: string; previous_name?: string; dirty?: boolean; msg?: string }
 
 export type PluginEvent =
   | { kind: 'hello'; surfaces?: Surface[] | null; dialogs?: MessageBox[] | null; progress?: Progress[] | null }
@@ -28,7 +33,10 @@ export type PluginEvent =
   | { kind: 'open_url'; url: string; plugin: string }
   | { kind: 'plugins' }
   | { kind: 'select_printer'; printer: string }
-  | { kind: 'log'; level: string; plugin: string; text: string };
+  | { kind: 'log'; level: string; plugin: string; text: string }
+  | { kind: 'project_export'; id: string }
+  | { kind: 'file_offer'; id: string; plugin: string; name: string; size: number; file_kind?: string; type?: string }
+  | { kind: 'preset_edit'; plugin?: string; category: string; slot?: number; target?: string; keys?: string[]; values?: Record<string, unknown> | null };
 
 const seg = encodeURIComponent;
 export const pluginUrl = (path = '') => appUrl(`/api/plugins${path}`);
@@ -71,7 +79,10 @@ export const surfaceEvent = (surface: string, kind: string, data: unknown) => se
 export const answerDialog = (id: string, answer: string) => send('POST', `/dialogs/${seg(id)}`, { answer });
 export const clickNotification = (id: string) => send<{ close?: boolean }>('POST', `/notifications/${seg(id)}/click`);
 export const cancelProgress = (id: string) => send('POST', `/progress/${seg(id)}/cancel`);
-export const reportContext = (printer: string, process: string) => send('POST', '/context', { printer, process });
+export const reportContext = (context: { printer: string; process: string; plate: number; project: ProjectInfo }) => send('POST', '/context', context);
+export const lifecycleEvent = (event: Lifecycle, ctx: LifecycleContext) => send('POST', '/event', { event, ctx });
+export const exportReply = (id: string, reply: { job: string } | { error: string }) => send('POST', `/project-export/${seg(id)}`, reply);
+export const readFile = (id: string) => request(`/files/${seg(id)}`, { credentials: 'same-origin' }).then((r) => r.blob());
 export const runScript = (plugin: string, name: string) => send<ScriptResult>('POST', '/scripts/run', { plugin, capability: name });
 export const cancelScript = (plugin: string, name: string) => send('POST', '/scripts/cancel', { plugin, capability: name });
 export const rescan = () => send('POST', '/rescan');

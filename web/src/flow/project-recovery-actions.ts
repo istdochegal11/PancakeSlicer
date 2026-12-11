@@ -7,7 +7,8 @@ import type { StoredDoc } from '../persist/session';
 import { clearPlate } from '../actions';
 import { documentGeneration, leaveDocument, newDocument, snapshot, type Doc } from '../state/history';
 import { clearPlateJobs } from '../plater/plates';
-import { IDLE_JOB, setState } from '../state/store';
+import { IDLE_JOB, getState, setState } from '../state/store';
+import { pluginEvent } from '../plugins/state';
 import { project, projectList, flushProject, writeProjectRoute, type ProjectDraftInventory } from './project';
 import { writeRoute } from './routes';
 import { versionShown, versionView } from './version-view';
@@ -57,6 +58,7 @@ export async function adoptProjectDraft(runtime: RecoveryRuntime, draft: Project
   });
   runtime.setRestored(draft); runtime.resetCaptured(); runtime.restoreEditedAt(editedOf(draft));
   project.send({ type: 'RECOVERED', meta, draft, failure, baseObjects: canonical ? canonical.objects ?? -1 : draft.baseRevision > 0 ? -1 : 0 });
+  pluginEvent('ProjectOpened', { name: draft.name, id: meta.savedAt ? meta.id : '' });
   if (!offer) runtime.checkpointRecovered(draft.projectId, draft.baseRevision, failure);
   writeProjectRoute(true);
 }
@@ -182,6 +184,7 @@ export async function openProject(runtime: RecoveryRuntime, id: string, options:
     });
     runtime.setRestored(null); runtime.resetCaptured(); savedVersionBase(rec.meta.id, snapshot());
     project.send({ type: 'OPENED', meta: rec.meta });
+    pluginEvent('ProjectOpened', { name: rec.meta.name, id: rec.meta.savedAt ? rec.meta.id : '' });
       writeRoute(`/p/${rec.meta.id}`, true);
   } catch (error) {
     if (!runtime.isCurrent(mine)) return;
@@ -308,8 +311,10 @@ export async function deleteProject(runtime: RecoveryRuntime, id: string): Promi
       if (!ack) { await runtime.waitForWrites(); ack = await storage.remove(id); }
       owner.revision = ack.revision; retainedOwners.set(id, owner); runtime.removed.add(id);
       if (current && id === project.get().context.id && gen === documentGeneration()) {
+        pluginEvent('ProjectClosed', { name: (getState().projectName ?? '').replace(/\.3mf$/i, ''), id });
         runtime.invalidateWrites(); runtime.beginOpen(); project.send({ type: 'DELETED' });
         runtime.adopt(() => { clearPlateJobs(); clearPlate(); newDocument(true); });
+        pluginEvent('NewProject');
         setState({ tab: 'prepare' }); writeRoute('/');
       }
       runtime.publish('deleted', id); runtime.refreshList(); return undo;

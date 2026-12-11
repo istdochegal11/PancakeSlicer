@@ -16,6 +16,7 @@ import { bakeStl, bedBounds, centred, instanceBox, loadProject, nextFreeSpot, ou
 import { listedPlates } from './plates';
 import { slotFilaments } from '../profiles/slots';
 import { OPTIONS } from '../options';
+import { pluginEvent } from '../plugins/state';
 
 type ImportedPlate = { index: number; objects: PlateObject[] };
 
@@ -128,7 +129,9 @@ export async function importObjects(file: File, allowNew = false, sourceUrl?: st
     const report = project ? applyProjectProfiles(project, byItem) : [];
     const area = await printerBed();
     if (!task.current() || placing !== documentGeneration() || !canImport()) return 0;
-    undoable('Import objects', () => setState((state) => objectsPatch(state, [...plates.values()].sort((a, b) => a.index - b.index), area)));
+    const imported = [...plates.values()].sort((a, b) => a.index - b.index), top = Math.max(...listedPlates(getState()).map((p) => p.index));
+    imported.slice(1).forEach((_, k) => pluginEvent('PlateCreated', { index: top + k, name: '' }));
+    undoable('Import objects', () => setState((state) => objectsPatch(state, imported, area)));
     committed = true;
     if (project) reportProjectSettings(project, report);
     else if (settingsNote) toast('import_project_failed', { name: file.name, settingsNote });

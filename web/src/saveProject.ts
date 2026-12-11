@@ -5,9 +5,10 @@ import { markSaved, snapshot } from './state/history';
 import { output } from './flow/output';
 import type { OperationTicket } from './flow/operation';
 import { waitForJob } from './flow/job';
+import { pluginEvent } from './plugins/state';
 
 
-export async function projectBlob(s: State, task?: OperationTicket): Promise<Blob> {
+export async function submitProject(s: State, task?: OperationTicket): Promise<string> {
   const request = await jobRequest(s, true);
   task?.signal.throwIfAborted();
   task?.progress(0, 'uploading');
@@ -15,6 +16,11 @@ export async function projectBlob(s: State, task?: OperationTicket): Promise<Blo
     (fraction) => task?.progress(100 * fraction, 'uploading'));
   task?.progress(0, 'saving');
   await waitForJob(s.api!, id, task?.signal, (p) => task?.progress(p.pct, 'saving'));
+  return id;
+}
+
+export async function projectBlob(s: State, task?: OperationTicket): Promise<Blob> {
+  const id = await submitProject(s, task);
   task?.signal.throwIfAborted();
   task?.progress(0, 'downloading');
   const response = await fetch(s.api!.downloadUrl(id), { signal: task?.signal });
@@ -42,6 +48,7 @@ export async function saveProject(as = false) {
   }
   name = projectFileName(name);
   const task = output.begin('preparing');
+  pluginEvent('ProjectBeforeSave', { name: name.replace(/\.3mf$/i, '') });
   try {
     const blob = await projectBlob(s, task);
     if (!task.current()) return;
@@ -52,6 +59,7 @@ export async function saveProject(as = false) {
     setState({ projectName: name });
     markSaved(snapshot(s));
     task.done();
+    pluginEvent('ProjectAfterSave', { name: name.replace(/\.3mf$/i, '') });
     toast('downloading_project');
   } catch (e) {
     if (!task.current()) return;

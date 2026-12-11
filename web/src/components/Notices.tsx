@@ -48,6 +48,7 @@ export function Toast() {
           <div>{msg}</div>
           {step && <div className="toast-step">{step}</div>}
         </div>
+        {action?.extra && <button type="button" className="btn-ghost toast-action" onClick={() => { setState({ toast: null }); action.extra!.run(); }}>{action.extra.label}</button>}
         {action && <button type="button" className="btn-ghost toast-action" aria-keyshortcuts={undoKey ? 'Control+Z Meta+Z' : undefined} onClick={() => { setState({ toast: null }); action.run(); }}>{action.label}</button>}
         {toast && (
           <button type="button" className="toast-close icon-btn" aria-label="Close" onClick={() => setState({ toast: null })}>

@@ -3,10 +3,10 @@ import { pickFiles } from '../file-picker';
 import { joinParts } from '../separator';
 import { Check } from '../components/Check';
 import { Modal, ModalBody, ModalFooter, ModalTitle } from '../components/Modal';
-import { cancelScript, failure, installPlugin, readConfig, removePlugin, rescan, runScript, saveConfig, setCapability, type Capability, type CapabilityConfig, type Plugin, type ScriptResult } from './api';
-import { dropFrame, reply } from './bridge';
+import { cancelScript, failure, installPlugin, readConfig, removePlugin, rescan, runScript, saveConfig, setCapability, type Capability, type CapabilityConfig, type FileOffer, type Plugin, type ScriptResult } from './api';
+import { deliver, dropFrame, reply } from './bridge';
 import { FrameView } from './PluginFrame';
-import { addLog, offerUrl, pluginName, refresh, reloadPages, usePlugins } from './state';
+import { addLog, addOffer, downloadOffer, offerUrl, pluginName, refresh, reloadPages, usePlugins } from './state';
 import './plugins.css';
 
 const PERMISSIONS: Record<string, string> = { fs_read: 'Read files', fs_readwrite: 'Read and write files', network_http: 'Web access', network_socket: 'Network connections', process: 'Run programs', threading: 'Background threads' };
@@ -29,15 +29,22 @@ function useTask() {
   return { busy, problem, run };
 }
 
-function ConfigFrame({ plugin, cap, html, config, onSaved }: { plugin: string; cap: string; html: string; config: unknown; onSaved(value: unknown): void }) {
+function ConfigFrame({ plugin, cap, html, config, defaults, onSaved }: { plugin: string; cap: string; html: string; config: unknown; defaults: unknown; onSaved(value: unknown): void }) {
   const key = `config:${plugin}/${cap}`, current = useRef(config);
   current.current = config;
   const [doc] = useState(() => ({ text: html, n: 1 }));
   useEffect(() => () => dropFrame(key), [key]);
+  const store = (id: unknown, value: unknown) => void saveConfig(plugin, cap, value).then((r) => {
+    if (r.ok === false) throw new Error('The plugin didn\'t accept this configuration.');
+    const saved = parsed(value);
+    onSaved(saved);
+    reply(key, id, { result: saved });
+    deliver(key, { __orcaConfig: saved });
+  }).catch((e: unknown) => reply(key, id, { error: e instanceof Error ? e.message : String(e) }));
   return <div className="plugin-config-frame"><FrameView frameKey={key} html={doc} title={`${cap} settings`} onEvent={(kind, data, id) => {
     if (kind === 'getConfig') reply(key, id, { result: parsed(current.current) });
-    else if (kind === 'saveConfig') void saveConfig(plugin, cap, data).then((r) => { if (r.ok !== false) onSaved(data); reply(key, id, { result: r.ok !== false }); },
-      (e: unknown) => reply(key, id, { error: e instanceof Error ? e.message : String(e) }));
+    else if (kind === 'saveConfig') store(id, data);
+    else if (kind === 'restoreDefaults') store(id, defaults);
     else if (kind === '__open_url') offerUrl(data, plugin);
     else if (kind === '__error') addLog('error', plugin, String(data));
   }} /></div>;
@@ -63,7 +70,7 @@ function ConfigEditor({ plugin, cap }: { plugin: string; cap: string }) {
     setSaved(true);
   }, false);
   return <div className="plugin-config">
-    {ui ? <ConfigFrame plugin={plugin} cap={cap} html={data.html} config={data.config} onSaved={(config) => { setData({ ...data, config }); setText(pretty(config)); }} />
+    {ui ? <ConfigFrame plugin={plugin} cap={cap} html={data.html} config={data.config} defaults={data.default} onSaved={(config) => { setData({ ...data, config }); setText(pretty(config)); }} />
       : <textarea className="text plugin-config-text" spellCheck={false} aria-label={`${cap} configuration`} value={text} onChange={(e) => edit(e.target.value)} />}
     <div className="plugin-config-actions">
       {data.version && <span className="plugin-dim">Version {data.version}</span>}
@@ -123,6 +130,24 @@ function PluginCard({ plugin: p }: { plugin: Plugin }) {
   </section>;
 }
 
+const fileSize = (n: number) => n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`;
+
+function Offers({ close }: { close(): void }) {
+  const offers = usePlugins((s) => s.offers);
+  if (!offers.length) return null;
+  return <section className="plugin-card" aria-label="Files from plugins">
+    <strong>Files from plugins</strong>
+    <ul className="plugin-caps">{[...offers].reverse().map((o: FileOffer) => <li key={o.id} className="plugin-cap-row">
+      <span className="plugin-offer-name">{o.name}</span>
+      <span className="plugin-dim">{joinParts([pluginName(o.plugin), fileSize(o.size), new Date(o.at).toLocaleTimeString()])}</span>
+      <span className="plugin-cap-actions">
+        {o.kind === 'model' && <button type="button" className="btn" onClick={() => { close(); void addOffer(o); }}>Add to plate</button>}
+        <button type="button" className="btn" onClick={() => void downloadOffer(o)}>Download</button>
+      </span>
+    </li>)}</ul>
+  </section>;
+}
+
 export default function PluginManager({ close }: { close(): void }) {
   const plugins = usePlugins((s) => s.plugins), running = usePlugins((s) => s.running), error = usePlugins((s) => s.error), logs = usePlugins((s) => s.logs);
   const { busy, problem, run } = useTask();
@@ -138,6 +163,7 @@ export default function PluginManager({ close }: { close(): void }) {
       {problem && <p className="modal-error" role="alert">{problem}</p>}
       {plugins.map((p) => <PluginCard key={p.key} plugin={p} />)}
       {!plugins.length && <p className="plugin-dim">No plugins installed. Install an OrcaSlicer plugin (.py or .whl) to get started.</p>}
+      <Offers close={close} />
       {logs.length > 0 && <details className="plugin-log"><summary>Log</summary>
         <pre>{logs.map((l) => `${new Date(l.at).toLocaleTimeString()} ${l.level}${l.plugin ? ` [${pluginName(l.plugin)}]` : ''} ${l.text}`).join('\n')}</pre></details>}
     </ModalBody>

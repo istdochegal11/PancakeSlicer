@@ -14,7 +14,7 @@ services:
       - "6868:6868"
     environment:
       ORCA_WEB_PLUGINS: "1"
-      ORCA_WEB_PRINTER_NETWORK: lan,moonraker,spoolman
+      ORCA_WEB_PRINTER_NETWORK: lan,moonraker,spoolman,127.0.0.1
     volumes:
       - pancake-data:/data
     depends_on:

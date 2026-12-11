@@ -51,6 +51,7 @@ RUN set -eu; \
       lib/python3.12/lib-dynload/_tkinter*.so lib/python3.12/tkinter lib/python3.12/turtledemo \
       lib/python3.12/idlelib lib/python3.12/test bin/idle3 bin/idle3.12; \
     printf '/app/pluginhost\n' > lib/python3.12/site-packages/pancake.pth; \
+    ./bin/python3 -m pip install --no-cache-dir --disable-pip-version-check --no-compile numpy==2.5.5; \
     for library in libpthread.so.0 libdl.so.2 librt.so.1 libutil.so.1 libcrypt.so.1; do \
       cp -L --parents "/usr/lib/$multiarch/$library" /runtime; \
       package=$(dpkg-query -S "$(readlink -f "/usr/lib/$multiarch/$library")" | sed -n '1s/:.*//p'); \
@@ -72,6 +73,6 @@ COPY server/schemas.json /app/engine/schemas.json
 COPY server/support-fins/ /app/engine/support-fins/
 COPY --from=web /out/web/ /app/web/
 COPY --from=python /app/pluginhost/ /app/pluginhost/
-RUN ["/opt/python/bin/python3", "-I", "-B", "-c", "import sys, ssl, sqlite3, ctypes, asyncio, json, zipfile, urllib.request, _crypt, orca, pancake_pluginhost; assert '/app/pluginhost' in sys.path, sys.path; assert ssl.create_default_context().cert_store_stats()['x509_ca'] > 0"]
+RUN ["/opt/python/bin/python3", "-I", "-B", "-c", "import sys, ssl, sqlite3, ctypes, asyncio, json, zipfile, urllib.request, _crypt, numpy, pip, orca, pancake_pluginhost; assert '/app/pluginhost' in sys.path, sys.path; assert ssl.create_default_context().cert_store_stats()['x509_ca'] > 0"]
 USER 65532:65532
 ENV ORCA_WEB_PYTHON=/opt/python/bin/python3 ORCA_WEB_PLUGINS=1 ORCA_BUILD_IMAGE=pancakeslicer-plugins-dev:local

@@ -49,6 +49,14 @@ func (s *Server) wirePluginJobs() {
 		if j.State() != StateDone {
 			code = "Error"
 		}
+		if code == "Ok" {
+			path := j.OutputPath("gcode")
+			if _, err := os.Stat(path); err != nil {
+				path = j.OutputPath(j.Request.Output)
+			}
+			h.fire("GCodeExportStarted", map[string]any{"job_id": j.ID, "msg": path})
+			h.fire("GCodeExportFinished", map[string]any{"job_id": j.ID, "msg": path, "code": code})
+		}
 		h.fire("SlicingJobComplete", map[string]any{"job_id": j.ID, "code": code})
 	}
 }

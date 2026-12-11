@@ -35,7 +35,7 @@ import { filamentColor } from './plater/filamentColor';
 import { DEMO } from './demo/config';
 import { recordWarnings } from './engine-warnings';
 import { pickFiles } from './file-picker';
-import { startPlugins } from './plugins/state';
+import { pluginEvent, startPlugins } from './plugins/state';
 
 export async function init() {
   app.send({ type: 'BOOT' });
@@ -235,7 +235,8 @@ async function meshStep(s: ReturnType<typeof getState>, f: File, signal?: AbortS
 }
 
 export async function openProject(file: File) {
-  await (await import('./plater/import-project')).importObjects(file, true);
+  const generation = documentGeneration();
+  if (await (await import('./plater/import-project')).importObjects(file, true) && generation !== documentGeneration()) pluginEvent('ProjectOpened', { name: file.name.replace(/\.3mf$/i, '') });
 }
 
 export function clearPlate(preserveProfiles = false) {
@@ -249,7 +250,7 @@ export function newProject(preserveProfiles = false):Promise<boolean> {
   creatingProject=(async()=>{
     const offerUndo=await replacePlate('New Project','Start a new project? Anything currently on the plate will be cleared.');
     if(!offerUndo)return false;
-    leaveDocument();clearPlate(preserveProfiles);newDocument(true);offerUndo();return true;
+    leaveDocument();clearPlate(preserveProfiles);newDocument(true);pluginEvent('NewProject');offerUndo();return true;
   })().finally(()=>{creatingProject=null;});
   return creatingProject;
 }

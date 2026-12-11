@@ -203,6 +203,8 @@ export const NOTICES = {
   plugin_warning: { kind: 'warning', text: (p: { plugin: Param; text: Param }) => pluginLine(p.plugin, p.text) },
   plugin_error: { kind: 'error', text: (p: { plugin: Param; text: Param }) => pluginLine(p.plugin, p.text) },
   plugin_open_url: { kind: 'info', interrupt: true, ms: 20_000, text: (p: { plugin: Param; url: Param }) => `${p.plugin} wants to open ${p.url}` },
+  plugin_file_offer: { kind: 'info', interrupt: true, ms: 30_000, text: (p: { plugin: Param; name: Param }) => `${p.plugin} created ${p.name}` },
+  plugin_preset_edit: { kind: 'info', interrupt: true, ms: 8000, text: (p: { plugin: Param; n: Param; category: Param; keys: Param }) => `${p.plugin} changed ${p.n} ${p.category} setting${p.n === 1 ? '' : 's'}: ${p.keys}` },
 } satisfies Record<string, Notice>;
 
 export type NoticeCode = keyof typeof NOTICES;

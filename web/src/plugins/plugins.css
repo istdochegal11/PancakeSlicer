@@ -65,6 +65,7 @@
 :where(.orca-parity) .plugin-config { display: grid; gap: var(--s-3); padding: var(--s-2) 0 var(--s-3); }
 :where(.orca-parity) .plugin-config-text { box-sizing: border-box; width: 100%; min-height: 180px; padding: var(--s-3); resize: vertical; font: 12px/16px ui-monospace, monospace; }
 :where(.orca-parity) .plugin-config-frame { display: flex; height: 360px; border: 1px solid var(--line); border-radius: var(--r-2); overflow: hidden; }
+:where(.orca-parity) .plugin-offer-name { min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
 :where(.orca-parity) .plugin-config-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
 
 @media (max-width: 899px) {

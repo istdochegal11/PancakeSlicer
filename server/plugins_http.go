@@ -54,7 +54,11 @@ func firstTag(body string, re *regexp.Regexp) []int {
 }
 
 func wrapPluginHTML(body, surface string) string {
-	head := `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="` + html.EscapeString(pluginFrameCSP) + `"><style id="orca-theme">` + pluginTheme + `</style><script data-surface="` + html.EscapeString(surface) + `">` + strings.ReplaceAll(pluginBridgeJS, "</script", "<\\/script") + `</script>`
+	return wrapPluginHTMLWith(body, surface, "")
+}
+
+func wrapPluginHTMLWith(body, surface, prelude string) string {
+	head := prelude + `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="` + html.EscapeString(pluginFrameCSP) + `"><style id="orca-theme">` + pluginTheme + `</style><script data-surface="` + html.EscapeString(surface) + `">` + strings.ReplaceAll(pluginBridgeJS, "</script", "<\\/script") + `</script>`
 	if loc := firstTag(body, headTag); loc != nil {
 		return body[:loc[1]] + head + body[loc[1]:]
 	}
@@ -79,6 +83,9 @@ func (s *Server) pluginRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/plugins/notifications/{id}/click", s.pluginNotificationClick)
 	mux.HandleFunc("POST /api/plugins/progress/{id}/cancel", s.pluginProgressCancel)
 	mux.HandleFunc("POST /api/plugins/context", s.pluginContext)
+	mux.HandleFunc("POST /api/plugins/event", s.pluginBrowserEvent)
+	mux.HandleFunc("POST /api/plugins/project-export/{id}", s.pluginProjectExportReply)
+	mux.HandleFunc("GET /api/plugins/files/{id}", s.pluginFileDownload)
 	mux.HandleFunc("POST /api/plugins/scripts/run", s.pluginScriptRun)
 	mux.HandleFunc("POST /api/plugins/scripts/cancel", s.pluginScriptCancel)
 	mux.HandleFunc("POST /api/plugins/install", s.pluginInstall)
@@ -113,6 +120,8 @@ func pluginUIScope(path, method string) string {
 		len(parts) == 3 && parts[0] == "notifications" && parts[2] == "click",
 		len(parts) == 3 && parts[0] == "progress" && parts[2] == "cancel",
 		len(parts) == 1 && parts[0] == "context",
+		len(parts) == 1 && parts[0] == "event",
+		len(parts) == 2 && parts[0] == "project-export",
 		len(parts) == 2 && parts[0] == "scripts" && (parts[1] == "run" || parts[1] == "cancel"):
 		return "slice"
 	}
@@ -539,7 +548,14 @@ func (s *Server) pluginConfigGet(w http.ResponseWriter, r *http.Request) {
 		if raw, ok := out["html"]; ok {
 			var body string
 			if json.Unmarshal(raw, &body) == nil && body != "" {
-				out["html"] = must(json.Marshal(wrapPluginHTML(body, "config")))
+				config := out["config"]
+				if len(config) == 0 {
+					config = json.RawMessage("{}")
+				}
+				context := must(json.Marshal(map[string]any{"plugin": r.PathValue("plugin"), "capability": r.PathValue("capability"), "readOnly": false, "hasPresetOverride": false, "version": out["version"]}))
+				safe := strings.NewReplacer("<", "\\u003c", ">", "\\u003e", "&", "\\u0026")
+				prelude := `<script>window.__orcaConfig=` + safe.Replace(string(config)) + `;window.__orcaContext=` + safe.Replace(string(context)) + `;</script>`
+				out["html"] = must(json.Marshal(wrapPluginHTMLWith(body, "config", prelude)))
 			}
 		}
 		writeJSON(w, 200, out)

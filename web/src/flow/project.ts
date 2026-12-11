@@ -15,6 +15,7 @@ import { importing } from './import';
 import { writesDiscarded } from '../api/access';
 import { versionShown, versionView, versionWanted } from './version-view';
 import { acquireLease, followProjectLease, leaseRefused, leaseSettled, leaseWritable } from './project-lease';
+import { pluginEvent } from '../plugins/state';
 
 export type { ProjectMeta } from '../persist/backend';
 export { newProject } from '../actions';
@@ -314,7 +315,7 @@ async function route() {
       epoch++; opening++;
       adopt(() => { leaveDocument(); clearPlateJobs(); clearPlate(); newDocument(true); });
       versionView.send({ type: 'LATEST' });
-      project.send({ type: 'BLANK' }); setState({ tab: 'prepare' });
+      project.send({ type: 'BLANK' }); setState({ tab: 'prepare' }); pluginEvent('NewProject');
     } else { writeRoute('/', true); await route(); }
   } catch (e) { toast('project_failed', { detail: errorText(e) }); }
   finally { if (mine === routeVersion) routing = false; }

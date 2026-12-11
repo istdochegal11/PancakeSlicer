@@ -60,11 +60,22 @@ type pluginHost struct {
 	ctxMu   sync.Mutex
 	current pluginContext
 	poke    chan struct{}
+
+	extrasOnce sync.Once
+	extra      *pluginExtras
+}
+
+type pluginProject struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Dirty bool   `json:"dirty"`
 }
 
 type pluginContext struct {
-	Printer string `json:"printer"`
-	Process string `json:"process"`
+	Printer string        `json:"printer"`
+	Process string        `json:"process"`
+	Plate   int           `json:"plate"`
+	Project pluginProject `json:"project"`
 }
 
 var (
@@ -122,7 +133,7 @@ func (h *pluginHost) supervise() {
 func (h *pluginHost) runOnce() error {
 	cmd := exec.CommandContext(context.Background(), h.python, "-I", "-m", "pancake_pluginhost")
 	cmd.Dir = h.dataDir
-	cmd.Env = append(pluginEnv(os.Environ()), "ORCA_PLUGINHOST_DATA="+h.dataDir, "ORCA_PLUGINHOST_CATALOG="+h.catalog, "PYTHONUNBUFFERED=1", "PYTHONDONTWRITEBYTECODE=1")
+	cmd.Env = append(pluginEnv(os.Environ()), "ORCA_PLUGINHOST_DATA="+h.dataDir, "ORCA_PLUGINHOST_CATALOG="+h.catalog, "ORCA_PLUGINHOST_PROFILES="+filepath.Join(h.s.cfg.Resources, "profiles"), "PYTHONUNBUFFERED=1", "PYTHONDONTWRITEBYTECODE=1")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -465,6 +476,12 @@ func (h *pluginHost) updateContext(change func(*pluginContext) pluginContext) bo
 	h.ctxMu.Unlock()
 	if changed {
 		h.wake()
+		if c.Printer != "" && previous.Printer != c.Printer {
+			h.fire("DeviceSelected", map[string]any{"device_id": c.Printer, "name": h.s.libraryName("printers", c.Printer), "previous_name": h.s.libraryName("printers", previous.Printer)})
+		}
+		if previous.Project.Dirty != c.Project.Dirty && previous.Project.ID == c.Project.ID {
+			h.fire("ProjectDirtyChanged", map[string]any{"name": c.Project.Name, "id": c.Project.ID, "dirty": c.Project.Dirty})
+		}
 		if previous.Printer != "" && c.Printer != "" && previous.Printer != c.Printer {
 			h.fire("PresetSelected", map[string]any{"name": h.s.libraryName("printers", c.Printer), "msg": "printer", "previous_name": h.s.libraryName("printers", previous.Printer)})
 		}
@@ -525,6 +542,9 @@ func (h *pluginHost) pushWorld() {
 }
 
 func (h *pluginHost) handleRequest(method string, params json.RawMessage) (any, error) {
+	if out, ok, err := h.handleExtraRequest(method, params); ok {
+		return out, err
+	}
 	switch method {
 	case "world.get":
 		return h.s.pluginWorld(h.context())

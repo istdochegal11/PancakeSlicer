@@ -83,6 +83,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	if c.Plugins {
 		s.plugins = newPluginHost(s)
 		s.wirePluginJobs()
+		s.wirePluginSends()
 		log.Printf("plugins: enabled; data in %s", s.plugins.dataDir)
 	}
 	desktopReadyNonce := os.Getenv("ORCA_DESKTOP_READY_NONCE")

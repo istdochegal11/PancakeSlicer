@@ -5,6 +5,7 @@ import { arrange, nextFreeSpot } from './geometry';
 import { promptDialog } from '../components/Ask';
 import { hasPrintableObjects } from '../slice-input';
 import { responseError, type ApiError } from '../api/access';
+import { pluginEvent } from '../plugins/state';
 
 export const OBJECT_DRAG = 'application/x-orca-object';
 
@@ -39,9 +40,13 @@ export function selectPlate(index: number) {
   undoable('Select plate', () => setState((st) => showPlate(st, index)));
 }
 
+const plateName = (s: State, index: number) => listedPlates(s).find((p) => p.index === index)?.name ?? '';
+const plateCreated = (s: State) => pluginEvent('PlateCreated', { index: Math.max(...listedPlates(s).map((p) => p.index)), name: '' });
+
 export function addPlate() {
   const s = getState();
   if (!canAddPlate(s) || busy(s)) return;
+  plateCreated(s);
   undoable('Add Plate', () => setState((st) => {
     const plates = listedPlates(st);
     const index = Math.max(...plates.map((p) => p.index)) + 1;
@@ -52,6 +57,7 @@ export function addPlate() {
 export function duplicatePlate() {
   const s = getState();
   if (!canAddPlate(s) || busy(s)) return;
+  plateCreated(s);
   undoable('Duplicate Current Plate', () => setState((st) => {
     const plates = listedPlates(st);
     const index = Math.max(...plates.map((p) => p.index)) + 1;
@@ -63,6 +69,7 @@ export function duplicatePlate() {
 export function deletePlate(index = getState().plateIndex) {
   const s = getState();
   if (!canAddPlate(s) || s.projectPlates.length < 2 || busy(s) || !s.projectPlates.some((p) => p.index === index)) return;
+  pluginEvent('PlateDeleted', { index: index - 1, name: plateName(s, index) });
   undoable('Delete Plate', () => setState((st) => {
     const left = currentPlates(st).filter((p) => p.index !== index).map((p, i) => ({ ...p, index: i + 1 }));
     const after = (k: number) => (k > index ? k - 1 : k);
@@ -80,11 +87,14 @@ export function deletePlate(index = getState().plateIndex) {
       wipeTowerPos: Object.fromEntries(Object.entries(st.wipeTowerPos).flatMap(([k, v]) => Number(k) === index ? [] : [[after(Number(k)), v]])),
     };
   }));
+  const now = getState();
+  if (index === s.plateIndex && now.plateIndex === s.plateIndex) pluginEvent('PlateSelected', { index: now.plateIndex - 1, name: plateName(now, now.plateIndex) });
 }
 
 export const PLATE_KEYS = ['curr_bed_type', 'print_sequence', 'spiral_mode', 'first_layer_print_sequence', 'other_layers_print_sequence', 'other_layers_print_sequence_nums'] as const;
 
 export function setPlateSettings(name: string, settings: Record<string, string>) {
+  const s = getState(), was = plateName(s, s.plateIndex);
   undoable('Plate Settings', () => setState((st) => {
     const plates = listedPlates(st);
     return {
@@ -92,6 +102,7 @@ export function setPlateSettings(name: string, settings: Record<string, string>)
       job: markStale(st.job),
     };
   }));
+  if (name !== was) pluginEvent('PlateRenamed', { index: s.plateIndex - 1, name, previous_name: was });
 }
 
 export function toggleLock(index: number) {
@@ -122,7 +133,9 @@ export function movePlateToFront(index: number) {
 }
 
 export function renamePlate(index: number, name: string) {
+  const was = plateName(getState(), index);
   undoable('Edit Plate Name', () => setState((st) => ({ projectPlates: listedPlates(st).map((p) => (p.index === index ? { ...p, name } : p)) })));
+  if (name !== was) pluginEvent('PlateRenamed', { index: index - 1, name, previous_name: was });
 }
 
 export async function editPlateName() {

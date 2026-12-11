@@ -26,8 +26,29 @@
     api.close = function () { send('close', null); };
   }
   if (surface === 'config') {
-    api.getConfig = function () { return ask('getConfig', null); };
-    api.saveConfig = function (value) { return ask('saveConfig', value); };
+    var current = window.__orcaConfig || {};
+    var context = window.__orcaContext || {};
+    var configHandlers = [];
+    var themeHandlers = [];
+    var themeName = function () { return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; };
+    var applyConfig = function (cfg) {
+      current = cfg && typeof cfg === 'object' ? cfg : {};
+      for (var i = 0; i < configHandlers.length; i++) { try { configHandlers[i](current); } catch (e) {} }
+      return current;
+    };
+    api.getConfig = function () { return current; };
+    api.saveConfig = function (value) { return ask('saveConfig', value).then(applyConfig); };
+    api.restoreDefaults = function () { return ask('restoreDefaults', null).then(applyConfig); };
+    api.getContext = function () { return context; };
+    api.onConfig = function (cb) { if (typeof cb !== 'function') return; configHandlers.push(cb); try { cb(current); } catch (e) {} };
+    api.onTheme = function (cb) { if (typeof cb !== 'function') return; themeHandlers.push(cb); try { cb(themeName()); } catch (e) {} };
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+      var onChange = function () { document.documentElement.setAttribute('data-orca-theme', themeName()); for (var i = 0; i < themeHandlers.length; i++) { try { themeHandlers[i](themeName()); } catch (e) {} } };
+      if (mq.addEventListener) mq.addEventListener('change', onChange);
+      document.documentElement && document.documentElement.setAttribute('data-orca-theme', themeName());
+    }
+    handlers.push(function (data) { if (data && data.__orcaConfig) applyConfig(data.__orcaConfig); });
   }
   window.orca = api;
   window.__orcaDispatch = function (payload) {

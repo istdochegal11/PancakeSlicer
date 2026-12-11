@@ -763,6 +763,9 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		options.useAMS = options.useAMS || t >= 0
 	}
 	go s.runSend(ctx, stopTimeout, j, t, p, f, client, options, resend)
+	if pluginSendStarted != nil {
+		pluginSendStarted(j, view)
+	}
 	w.Header().Set("Location", "/api/jobs/"+j.ID+"/send")
 	writeJSON(w, 202, &view)
 }
@@ -886,6 +889,9 @@ func (s *Server) runSend(ctx context.Context, stopTimeout context.CancelFunc, j 
 	}
 	m.hub.changed()
 	audit(map[string]any{"event": "send_" + string(view.State), "job_id": j.ID, "printer": p.Printer, "kind": p.Kind, "client": client, "start_print": t.Start, "bytes": view.Sent, "on_card": u.onCard, "duration_ms": time.Since(began).Milliseconds(), "error": view.Error})
+	if pluginSendFinished != nil {
+		pluginSendFinished(j, view)
+	}
 }
 
 func sendFailure(err error) (string, string) {

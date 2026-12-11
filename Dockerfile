@@ -90,6 +90,7 @@ RUN set -eu; \
       lib/python3.12/lib-dynload/_tkinter*.so lib/python3.12/tkinter lib/python3.12/turtledemo \
       lib/python3.12/idlelib lib/python3.12/test bin/idle3 bin/idle3.12; \
     printf '/app/pluginhost\n' > lib/python3.12/site-packages/pancake.pth; \
+    ./bin/python3 -m pip install --no-cache-dir --disable-pip-version-check --no-compile numpy==2.5.5; \
     for library in libpthread.so.0 libdl.so.2 librt.so.1 libutil.so.1 libcrypt.so.1; do \
       cp -L --parents "/usr/lib/$multiarch/$library" /runtime; \
       package=$(dpkg-query -S "$(readlink -f "/usr/lib/$multiarch/$library")" | sed -n '1s/:.*//p'); \
@@ -110,7 +111,7 @@ COPY --from=python /runtime/ /
 COPY --from=stage /out/engine/ /app/engine/
 COPY --from=stage /out/web/ /app/web/
 COPY --from=python /app/pluginhost/ /app/pluginhost/
-RUN ["/opt/python/bin/python3", "-I", "-B", "-c", "import sys, ssl, sqlite3, ctypes, asyncio, json, zipfile, urllib.request, _crypt, orca, pancake_pluginhost; assert '/app/pluginhost' in sys.path, sys.path; assert ssl.create_default_context().cert_store_stats()['x509_ca'] > 0"]
+RUN ["/opt/python/bin/python3", "-I", "-B", "-c", "import sys, ssl, sqlite3, ctypes, asyncio, json, zipfile, urllib.request, _crypt, numpy, pip, orca, pancake_pluginhost; assert '/app/pluginhost' in sys.path, sys.path; assert ssl.create_default_context().cert_store_stats()['x509_ca'] > 0"]
 USER 65532:65532
 WORKDIR /app
 ENV PATH=/usr/bin:/bin HOME=/data TZ=UTC ORCA_WEB_PYTHON=/opt/python/bin/python3 ORCA_WEB_LISTEN=0.0.0.0:6868 ORCA_WEB_DATA_DIR=/data/library ORCA_WEB_JOB_ROOT=/data/jobs ORCA_WEB_STATIC=/app/web ORCA_WEB_TOOL=/app/engine/nonplanar_slice_tool ORCA_WEB_SUPPORT_FINS_NODE=/usr/bin/node ORCA_WEB_SUPPORT_FINS_CLI=/app/engine/support-fins/support-fins.mjs ORCA_WEB_RESOURCES=/app/engine/resources ORCA_WEB_SURFACE_MANIFEST=/app/engine/surface-manifest.json ORCA_WEB_ARTIFACT_QUALIFICATION=/app/engine/artifact-qualification.ready ORCA_WEB_SOURCE_ARCHIVE=/app/engine/source.tar.gz ORCA_WEB_SOURCE_URL= ORCA_BUILD_IMAGE=pancakeslicer:${VERSION}
