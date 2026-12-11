@@ -92,6 +92,8 @@ class PresetEditor:
         return PresetTransaction(self._category, slot, info)
 
     def update(self, *args, **kwargs):
+        if self._category == "filament" and len(args) + len(kwargs) == 2 and "slot_number" not in kwargs:
+            args = (1, *args)
         if self._category == "filament":
             slot = kwargs.pop("slot_number", args[0] if args else None)
             rest = args[1:]

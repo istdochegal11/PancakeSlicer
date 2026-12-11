@@ -26,7 +26,7 @@ var (
 
 var orcaHostNames = map[string]string{"moonraker": "OctoPrint", "octoprint": "OctoPrint", "prusalink": "PrusaLink", "duet": "Duet", "repetier": "Repetier", "flashforge": "Flashforge", "elegoolink": "ElegooLink", "bambu-lan": "BambuLab", "bambu-connect": "BambuLab"}
 
-func pluginConfigPath(j *Job) string { return filepath.Join(j.Dir, "plugin-config.ini") }
+func pluginConfigPath(j *Job) string { return filepath.Join(j.Dir, "out", "plugin-config.ini") }
 
 func (s *Server) wirePluginJobs() {
 	h := s.plugins
@@ -82,7 +82,8 @@ func (s *Server) postProcess(ctx context.Context, j *Job, host, outputName strin
 		cleanup()
 		return "", noop, err
 	}
-	params := map[string]any{"step": "psGCodePostProcess", "job": j.ID, "gcode_path": gcode, "output_name": outputName, "host": host}
+	run := fmt.Sprintf("%s-%d", j.ID, n)
+	params := map[string]any{"step": "psGCodePostProcess", "job": run, "gcode_path": gcode, "output_name": outputName, "host": host}
 	if _, err := os.Stat(pluginConfigPath(j)); err == nil {
 		params["config_path"] = pluginConfigPath(j)
 	}
@@ -93,12 +94,15 @@ func (s *Server) postProcess(ctx context.Context, j *Job, host, outputName strin
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
+	finished := make(chan struct{})
+	defer close(finished)
 	go func() {
-		<-callCtx.Done()
-		if errors.Is(callCtx.Err(), context.Canceled) {
+		select {
+		case <-finished:
+		case <-callCtx.Done():
 			c, stop := context.WithTimeout(context.Background(), 5*time.Second)
 			defer stop()
-			s.plugins.call(c, "pipeline.cancel", map[string]any{"job": j.ID}, nil)
+			s.plugins.call(c, "pipeline.cancel", map[string]any{"job": run}, nil)
 		}
 	}()
 	if err := s.plugins.call(callCtx, "pipeline.run", params, &out); err != nil {
@@ -178,11 +182,10 @@ func replacePlateGcode(archive, gcode, dst string) error {
 		return err
 	}
 	defer r.Close()
-	body, err := os.ReadFile(gcode)
+	sum, err := fileMD5(gcode)
 	if err != nil {
 		return err
 	}
-	sum := md5.Sum(body)
 	out, err := os.Create(dst)
 	if err != nil {
 		return err
@@ -194,7 +197,7 @@ func replacePlateGcode(archive, gcode, dst string) error {
 		case plateGcodeEntry.MatchString(f.Name):
 			fw, err := w.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Deflate, Modified: header.Modified})
 			if err == nil {
-				_, err = fw.Write(body)
+				err = copyInto(fw, gcode)
 			}
 			if err != nil {
 				w.Close()
@@ -204,7 +207,7 @@ func replacePlateGcode(archive, gcode, dst string) error {
 		case strings.HasSuffix(f.Name, ".gcode.md5") && plateGcodeEntry.MatchString(strings.TrimSuffix(f.Name, ".md5")):
 			fw, err := w.CreateHeader(&zip.FileHeader{Name: f.Name, Method: zip.Deflate, Modified: header.Modified})
 			if err == nil {
-				_, err = io.WriteString(fw, strings.ToUpper(hex.EncodeToString(sum[:])))
+				_, err = io.WriteString(fw, strings.ToUpper(hex.EncodeToString(sum)))
 			}
 			if err != nil {
 				w.Close()
@@ -224,4 +227,27 @@ func replacePlateGcode(archive, gcode, dst string) error {
 		return err
 	}
 	return out.Close()
+}
+
+func fileMD5(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	h := md5.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return nil, err
+	}
+	return h.Sum(nil), nil
+}
+
+func copyInto(w io.Writer, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(w, f)
+	return err
 }

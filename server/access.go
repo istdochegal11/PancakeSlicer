@@ -241,6 +241,9 @@ func routeScope(r *http.Request) string {
 	if path == "/api/tokens" || strings.HasPrefix(path, "/api/tokens/") {
 		return "admin"
 	}
+	if scope := pluginUIScope(path, r.Method); scope != "" {
+		return scope
+	}
 	if path == "/api/tickets" || r.Method == "GET" || r.Method == "HEAD" {
 		return "read"
 	}
@@ -273,9 +276,6 @@ func routeScope(r *http.Request) string {
 	}
 	if strings.HasPrefix(path, "/api/printer-slots/") {
 		return "print"
-	}
-	if scope := pluginUIScope(path, r.Method); scope != "" {
-		return scope
 	}
 	if r.Method == "POST" && strings.HasPrefix(path, "/api/printer-connections/") {
 		id, action, ok := strings.Cut(strings.TrimPrefix(path, "/api/printer-connections/"), "/")

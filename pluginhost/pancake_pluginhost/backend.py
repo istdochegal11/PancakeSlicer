@@ -156,6 +156,8 @@ class Backend:
         with self._lock:
             for pid in [p for p, v in self.pages.items() if v["plugin"] == plugin_key]:
                 del self.pages[pid]
+            for nid in [n for n, v in self.notifications.items() if v[0] == plugin_key]:
+                del self.notifications[nid]
             surfaces = [s for s in self.surfaces.values() if s.plugin_key == plugin_key and s.open]
         for s in surfaces:
             self.surface_close(s.id, fire=False)
@@ -203,6 +205,7 @@ class Backend:
             if not surface or not surface.open:
                 return
             surface.open = False
+            del self.surfaces[surface.id]
         self.emit("surface_close", surface=surface.id)
         if fire and surface.on_close:
             self.ui.submit(self.safe_invoke, surface.plugin_key, "on_close", surface.on_close)
@@ -225,13 +228,15 @@ class Backend:
             buttons = "ok"
         if icon not in ICONS:
             icon = "info"
-        if self.clients == 0:
-            self.log_event("info", _runtime.current_plugin.get(), f"message without an open browser: {title}: {text}")
-            return NO_CLIENT[buttons]
         did = self._next()
         fut = Future()
         with self._lock:
             self.dialogs[did] = (fut, buttons)
+        if self.clients == 0:
+            with self._lock:
+                self.dialogs.pop(did, None)
+            self.log_event("info", _runtime.current_plugin.get(), f"message without an open browser: {title}: {text}")
+            return NO_CLIENT[buttons]
         self.emit("message_box", id=did, text=text, title=title, buttons=BUTTONS[buttons], icon=icon, plugin=_runtime.current_plugin.get())
         try:
             return self.ui.wait(fut, DIALOG_TIMEOUT)
@@ -300,7 +305,8 @@ class Backend:
             p["cancelled"] = True
 
     def progress_close(self, pid):
-        p = self.progress.get(pid)
+        with self._lock:
+            p = self.progress.pop(pid, None)
         if p and p["open"]:
             p["open"] = False
             self.emit("progress", id=pid, state="close")
@@ -430,10 +436,19 @@ class Backend:
         if not staged:
             return {"dirty": False, "shared_slots": []}
         values = dict(staged)
+        view = self.world()
         if category == "filament":
-            self.edits["filament"].setdefault(target, {}).update(values)
+            fid = view.filament_ids.get(target)
+            if fid:
+                self.channel.request("library.update_filament", {"id": fid, "settings": values}, timeout=60)
+                self.refresh_world()
+            else:
+                self.edits["filament"].setdefault(target, {}).update(values)
         else:
             self.edits[category].update(values)
+            ignored = [k for k in values if k != "slicing_pipeline_plugin"]
+            if ignored:
+                self.log_event("info", _runtime.current_plugin.get(), f"{category} settings changed by the plugin only apply to what plugins see, not to slicing in PancakeSlicer: {', '.join(ignored)}")
         if category == "process" and "slicing_pipeline_plugin" in values:
             wanted = set(unescape_strings(values["slicing_pipeline_plugin"]))
             for plugin in self.plugins.values():

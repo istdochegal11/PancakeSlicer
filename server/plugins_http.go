@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -25,17 +26,39 @@ const pluginFrameCSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-e
 const pluginTheme = ":root{--orca-bg:#ffffff;--orca-fg:#1f2328;--orca-muted:#656d76;--orca-accent:#009688;--orca-accent-fg:#ffffff;--orca-border:#d0d7de;--orca-font:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}@media (prefers-color-scheme:dark){:root{--orca-bg:#1e1f22;--orca-fg:#e6e6e6;--orca-muted:#9aa0a6;--orca-accent:#26a69a;--orca-accent-fg:#ffffff;--orca-border:#3c3f44}}"
 
 var (
-	headTag       = regexp.MustCompile(`(?is)<head(\s[^>]*)?>`)
-	htmlTag       = regexp.MustCompile(`(?is)<html(\s[^>]*)?>`)
-	pluginKeyName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	pluginInstallMu sync.Mutex
+	headTag         = regexp.MustCompile(`(?is)<head(\s[^>]*)?>`)
+	htmlTag         = regexp.MustCompile(`(?is)<html(\s[^>]*)?>`)
+	pluginKeyName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 )
+
+func firstTag(body string, re *regexp.Regexp) []int {
+	offset := 0
+	for {
+		loc := re.FindStringIndex(body[offset:])
+		if loc == nil {
+			return nil
+		}
+		start := offset + loc[0]
+		open := strings.LastIndex(body[:start], "<!--")
+		if open >= 0 && !strings.Contains(body[open:start], "-->") {
+			end := strings.Index(body[start:], "-->")
+			if end < 0 {
+				return nil
+			}
+			offset = start + end + 3
+			continue
+		}
+		return []int{start, offset + loc[1]}
+	}
+}
 
 func wrapPluginHTML(body, surface string) string {
 	head := `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="` + html.EscapeString(pluginFrameCSP) + `"><style id="orca-theme">` + pluginTheme + `</style><script data-surface="` + html.EscapeString(surface) + `">` + strings.ReplaceAll(pluginBridgeJS, "</script", "<\\/script") + `</script>`
-	if loc := headTag.FindStringIndex(body); loc != nil {
+	if loc := firstTag(body, headTag); loc != nil {
 		return body[:loc[1]] + head + body[loc[1]:]
 	}
-	if loc := htmlTag.FindStringIndex(body); loc != nil {
+	if loc := firstTag(body, htmlTag); loc != nil {
 		return body[:loc[1]] + "<head>" + head + "</head>" + body[loc[1]:]
 	}
 	return "<!doctype html><html><head>" + head + "</head><body>" + body + "</body></html>"
@@ -60,26 +83,37 @@ func (s *Server) pluginRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/plugins/scripts/cancel", s.pluginScriptCancel)
 	mux.HandleFunc("POST /api/plugins/install", s.pluginInstall)
 	mux.HandleFunc("POST /api/plugins/rescan", s.pluginRescan)
-	mux.HandleFunc("DELETE /api/plugins/{plugin}", s.pluginDelete)
-	mux.HandleFunc("POST /api/plugins/{plugin}/capabilities/{capability}", s.pluginCapability)
-	mux.HandleFunc("GET /api/plugins/{plugin}/capabilities/{capability}/config", s.pluginConfigGet)
-	mux.HandleFunc("PUT /api/plugins/{plugin}/capabilities/{capability}/config", s.pluginConfigPut)
+	mux.HandleFunc("DELETE /api/plugins/installed/{plugin}", s.pluginDelete)
+	mux.HandleFunc("POST /api/plugins/installed/{plugin}/capabilities/{capability}", s.pluginCapability)
+	mux.HandleFunc("GET /api/plugins/installed/{plugin}/capabilities/{capability}/config", s.pluginConfigGet)
+	mux.HandleFunc("PUT /api/plugins/installed/{plugin}/capabilities/{capability}/config", s.pluginConfigPut)
 }
 
 func pluginUIScope(path, method string) string {
-	if !strings.HasPrefix(path, "/api/plugins") {
+	if path != "/api/plugins" && !strings.HasPrefix(path, "/api/plugins/") {
 		return ""
 	}
+	parts := strings.Split(strings.TrimPrefix(path, "/api/plugins"), "/")
+	if len(parts) > 0 && parts[0] == "" {
+		parts = parts[1:]
+	}
 	if method == "GET" || method == "HEAD" {
+		if len(parts) == 5 && parts[0] == "installed" && parts[2] == "capabilities" && parts[4] == "config" {
+			return "admin"
+		}
 		return "read"
 	}
-	rest := strings.TrimPrefix(path, "/api/plugins/")
-	for _, prefix := range []string{"pages/", "surfaces/", "dialogs/", "notifications/", "progress/"} {
-		if strings.HasPrefix(rest, prefix) {
-			return "slice"
-		}
+	if method != "POST" {
+		return "admin"
 	}
-	if rest == "context" || rest == "scripts/run" || rest == "scripts/cancel" {
+	switch {
+	case len(parts) == 3 && parts[0] == "pages" && parts[2] == "message",
+		len(parts) == 3 && parts[0] == "surfaces" && parts[2] == "event",
+		len(parts) == 2 && parts[0] == "dialogs",
+		len(parts) == 3 && parts[0] == "notifications" && parts[2] == "click",
+		len(parts) == 3 && parts[0] == "progress" && parts[2] == "cancel",
+		len(parts) == 1 && parts[0] == "context",
+		len(parts) == 2 && parts[0] == "scripts" && (parts[1] == "run" || parts[1] == "cancel"):
 		return "slice"
 	}
 	return "admin"
@@ -187,9 +221,14 @@ func (s *Server) pluginPageHTML(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pluginSurfaceHTML(w http.ResponseWriter, r *http.Request) {
 	var out struct {
 		HTML string `json:"html"`
+		Kind string `json:"kind"`
 	}
 	if s.pluginCall(w, r, 30*time.Second, "surface.html", map[string]string{"surface": r.PathValue("surface")}, &out) {
-		servePluginHTML(w, out.HTML, "window")
+		kind := "window"
+		if out.Kind == "dock" {
+			kind = "dock"
+		}
+		servePluginHTML(w, out.HTML, kind)
 	}
 }
 
@@ -209,8 +248,13 @@ func (s *Server) pluginPageIcon(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "unknown_api_endpoint")
 		return
 	}
+	st, err := os.Stat(real)
+	if err != nil || st.Size() > 2<<20 {
+		fail(w, 404, "unknown_api_endpoint")
+		return
+	}
 	b, err := os.ReadFile(real)
-	if err != nil || len(b) > 2<<20 {
+	if err != nil {
 		fail(w, 404, "unknown_api_endpoint")
 		return
 	}
@@ -309,7 +353,11 @@ func (s *Server) pluginScriptRun(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	if err := s.plugins.call(ctx, "script.run", body, &out); err != nil {
-		pluginFail(w, 502, "plugin_call_failed", err)
+		status := 502
+		if errors.Is(err, errPluginsUnavailable) {
+			status = 503
+		}
+		pluginFail(w, status, "plugin_call_failed", err)
 		return
 	}
 	writeJSON(w, 200, out)
@@ -361,8 +409,10 @@ func (s *Server) pluginInstall(w http.ResponseWriter, r *http.Request) {
 		pluginFail(w, 400, "invalid_upload", errors.New("Choose a plain folder name for the plugin."))
 		return
 	}
+	pluginInstallMu.Lock()
+	defer pluginInstallMu.Unlock()
 	dir := filepath.Join(s.plugins.pluginsDir(), folder)
-	tmp := dir + ".upload"
+	tmp := filepath.Join(s.plugins.pluginsDir(), ".upload-"+folder)
 	os.RemoveAll(tmp)
 	if err := os.MkdirAll(tmp, 0o755); err != nil {
 		pluginFail(w, 500, "install_failed", err)
@@ -382,7 +432,13 @@ func (s *Server) pluginInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
-	s.plugins.call(ctx, "plugins.unload", map[string]string{"plugin": strings.TrimSuffix(base, filepath.Ext(base))}, nil)
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			if ext := strings.ToLower(filepath.Ext(e.Name())); !e.IsDir() && (ext == ".py" || ext == ".whl") {
+				s.plugins.call(ctx, "plugins.unload", map[string]string{"plugin": strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))}, nil)
+			}
+		}
+	}
 	if old, err := os.ReadFile(filepath.Join(dir, ".install_state.json")); err == nil {
 		var state map[string]any
 		if json.Unmarshal(old, &state) == nil {
@@ -394,6 +450,7 @@ func (s *Server) pluginInstall(w http.ResponseWriter, r *http.Request) {
 	}
 	os.RemoveAll(dir)
 	if err := os.Rename(tmp, dir); err != nil {
+		os.RemoveAll(tmp)
 		pluginFail(w, 500, "install_failed", err)
 		return
 	}
@@ -433,16 +490,22 @@ func (s *Server) pluginDelete(w http.ResponseWriter, r *http.Request) {
 		pluginFail(w, 404, "unknown_plugin", errors.New("That plugin isn't installed."))
 		return
 	}
-	if !s.pluginCall(w, r, time.Minute, "plugins.unload", map[string]string{"plugin": key}, nil) {
+	pluginInstallMu.Lock()
+	defer pluginInstallMu.Unlock()
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	if err := s.plugins.call(ctx, "plugins.unload", map[string]string{"plugin": key}, nil); err != nil && !errors.Is(err, errPluginsUnavailable) {
+		pluginFail(w, 502, "plugin_call_failed", err)
 		return
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		pluginFail(w, 500, "remove_failed", err)
 		return
 	}
-	if s.pluginCall(w, r, 5*time.Minute, "plugins.rescan", map[string]any{}, nil) {
-		writeJSON(w, 200, map[string]bool{"ok": true})
-	}
+	rescan, stop := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer stop()
+	s.plugins.call(rescan, "plugins.rescan", map[string]any{}, nil)
+	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 
 func (s *Server) pluginCapability(w http.ResponseWriter, r *http.Request) {

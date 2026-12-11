@@ -169,7 +169,7 @@ func (s *Server) mutateLibrary(apply func(doc map[string]json.RawMessage) error)
 	if err := l.write(e); err != nil {
 		return err
 	}
-	go s.reconcileConnections(doc, "plugin")
+	s.reconcileConnections(doc, "plugin")
 	return nil
 }
 
@@ -330,7 +330,7 @@ func (s *Server) pluginUpdateFilament(id string, settings map[string]string) err
 }
 
 func (s *Server) pluginSyncBundle(bundle string, presets []bundlePreset) (map[string]string, error) {
-	if bundle == "" || strings.ContainsAny(bundle, "/\\") || len(presets) > 2000 {
+	if bundle == "" || strings.ContainsAny(bundle, "/\\") || len(bundle) > 100 || len(presets) > 2000 {
 		return nil, errors.New("invalid bundle")
 	}
 	bundleMu.Lock()
@@ -340,8 +340,7 @@ func (s *Server) pluginSyncBundle(bundle string, presets []bundlePreset) (map[st
 	if known == nil {
 		known = map[string]string{}
 	}
-	ids := map[string]string{}
-	var archive []string
+	next := map[string]string{}
 	err := s.mutateLibrary(func(doc map[string]json.RawMessage) error {
 		filaments, err := records(doc, "filaments")
 		if err != nil {
@@ -356,13 +355,14 @@ func (s *Server) pluginSyncBundle(bundle string, presets []bundlePreset) (map[st
 				taken[name] = true
 			}
 		}
-		seen := map[string]bool{}
 		for _, p := range presets {
-			if p.Name == "" || resolve.ValidProfileName(p.Name) != nil || seen[p.Name] {
+			if p.Name == "" || resolve.ValidProfileName(p.Name) != nil || next[p.Name] != "" {
 				continue
 			}
-			seen[p.Name] = true
 			product := p.Product
+			if into := s.catalog.FoldedInto(product); into != "" {
+				product = into
+			}
 			if s.catalog.Filaments[product] == nil {
 				product = s.fallbackProduct(p.Settings)
 			}
@@ -378,72 +378,46 @@ func (s *Server) pluginSyncBundle(bundle string, presets []bundlePreset) (map[st
 				if string(must(json.Marshal(f))) != before {
 					bumpRevision(f)
 				}
-				ids[p.Name] = id
+				next[p.Name] = id
 				continue
 			}
-			id := newID("profile")
 			name := p.Name
 			if taken[name] {
-				name = uniqueName(taken, p.Name+" ("+bundle+")")
+				suffix := " (" + bundle + ")"
+				if len([]rune(name))+len([]rune(suffix)) > 190 {
+					name = string([]rune(name)[:190-len([]rune(suffix))])
+				}
+				name = uniqueName(taken, strings.TrimSpace(name)+suffix)
 			}
 			taken[name] = true
+			id := newID("profile")
 			rec := map[string]any{"id": id, "name": name, "revision": 0, "product": product, "settings": settings}
 			filaments = append(filaments, rec)
 			byID[id] = rec
-			ids[p.Name] = id
+			next[p.Name] = id
 		}
-		used := usedFilaments(doc)
-		kept := filaments[:0]
-		for _, f := range filaments {
-			id, _ := f["id"].(string)
-			stale := false
-			for name, kid := range known {
-				if kid == id && ids[name] == "" {
-					stale = true
-				}
-			}
-			if stale && !used[id] {
-				archive = append(archive, id)
+		for name, id := range known {
+			if next[name] != "" {
 				continue
 			}
-			if stale && f["archived"] == nil {
+			f := byID[id]
+			if f == nil {
+				continue
+			}
+			if f["archived"] == nil {
 				f["archived"] = map[string]any{"at": float64(time.Now().UnixMilli()), "operationId": "plugin:" + bundle}
 				bumpRevision(f)
 			}
-			kept = append(kept, f)
+			next[name] = id
 		}
-		doc["filaments"] = must(json.Marshal(kept))
+		doc["filaments"] = must(json.Marshal(filaments))
 		return nil
 	})
-	if err != nil && len(archive) > 0 {
-		archive = nil
-		ids = map[string]string{}
-		err = s.mutateLibrary(func(doc map[string]json.RawMessage) error {
-			filaments, err := records(doc, "filaments")
-			if err != nil {
-				return err
-			}
-			for _, f := range filaments {
-				id, _ := f["id"].(string)
-				for name, kid := range known {
-					if kid == id {
-						ids[name] = id
-						if f["archived"] == nil && !presetNamed(presets, name) {
-							f["archived"] = map[string]any{"at": float64(time.Now().UnixMilli()), "operationId": "plugin:" + bundle}
-							bumpRevision(f)
-						}
-					}
-				}
-			}
-			doc["filaments"] = must(json.Marshal(filaments))
-			return nil
-		})
-	}
 	if err != nil {
 		return nil, err
 	}
-	reg[bundle] = ids
-	if len(ids) == 0 {
+	reg[bundle] = next
+	if len(next) == 0 {
 		delete(reg, bundle)
 	}
 	if err := s.saveBundleRegistry(reg); err != nil {
@@ -452,32 +426,7 @@ func (s *Server) pluginSyncBundle(bundle string, presets []bundlePreset) (map[st
 	if s.plugins != nil {
 		s.plugins.wake()
 	}
-	return ids, nil
-}
-
-func presetNamed(presets []bundlePreset, name string) bool {
-	for _, p := range presets {
-		if p.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-func usedFilaments(doc map[string]json.RawMessage) map[string]bool {
-	used := map[string]bool{}
-	var printers []struct {
-		Slots []struct {
-			Filament string `json:"filament"`
-		} `json:"slots"`
-	}
-	json.Unmarshal(doc["printers"], &printers)
-	for _, p := range printers {
-		for _, s := range p.Slots {
-			used[s.Filament] = true
-		}
-	}
-	return used
+	return next, nil
 }
 
 func (s *Server) fallbackProduct(settings map[string]string) string {

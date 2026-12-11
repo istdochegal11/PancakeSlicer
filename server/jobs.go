@@ -854,6 +854,9 @@ func (m *JobManager) run(ctx context.Context, j *Job) {
 		m.runSupportFins(ctx, j)
 		return
 	}
+	if m.cfg.Plugins {
+		os.MkdirAll(filepath.Join(j.Dir, "out"), 0o700)
+	}
 	if pluginJobStarted != nil {
 		pluginJobStarted(j)
 	}

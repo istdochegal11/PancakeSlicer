@@ -48,6 +48,7 @@ class Host:
         shims.install(self.backend, os.path.join(self.paths.run, "bin"), os.path.join(self.paths.run, "open_url"))
         self.plugins = []
         self.scripts = {}
+        self._scripts_lock = threading.Lock()
         self.cancels = {}
         self._rescan_lock = threading.Lock()
 
@@ -101,7 +102,8 @@ class Host:
 
     def page_html(self, params):
         page = self.backend.pages.get(params.get("page"))
-        if not page:
+        plugin = self.backend.plugins.get(page["plugin"]) if page else None
+        if not page or not plugin or not plugin.enabled.get(page["capability"].get_name(), True):
             raise KeyError("no such page")
         html = self.ui.call(self.backend.safe_invoke, page["plugin"], "get_ui", page["capability"].get_ui, timeout=60)
         return {"html": html if isinstance(html, str) and html else "<p>This plugin page failed to load. See the plugin log.</p>"}
@@ -128,14 +130,15 @@ class Host:
 
     def surface_html(self, params):
         surface = self.backend.surface(params.get("surface"))
-        if not surface:
+        if not surface or not surface.open:
             raise KeyError("no such surface")
-        return {"html": surface.html}
+        return {"html": surface.html, "kind": surface.kind}
 
     def surface_event(self, params):
         self.backend.surface_event(params.get("surface"), params.get("kind"), params.get("data"))
         return {}
 
+    @inline
     def dialog_answer(self, params):
         self.backend.answer_dialog(params.get("id"), params.get("answer"))
         return {}
@@ -143,6 +146,7 @@ class Host:
     def notification_click(self, params):
         return self.backend.click_notification(params.get("id"))
 
+    @inline
     def progress_cancel(self, params):
         self.backend.progress_cancel(params.get("id"))
         return {}
@@ -155,21 +159,25 @@ class Host:
         if not self._plugin(key).enabled.get(name, True):
             raise ValueError(f"{name} is disabled")
         ident = (key, name)
-        if ident in self.scripts:
-            raise RuntimeError(f"{name} is already running")
+        with self._scripts_lock:
+            if ident in self.scripts:
+                raise RuntimeError(f"{name} is already running")
+            self.scripts[ident] = None
         token = _runtime.current_plugin.set(key)
-        self.scripts[ident] = None
         try:
             result = cap.execute()
             if inspect.isawaitable(result):
                 loop = asyncio.new_event_loop()
                 task = loop.create_task(result)
-                self.scripts[ident] = (loop, task, cap)
+                with self._scripts_lock:
+                    self.scripts[ident] = (loop, task, cap)
                 try:
                     result = loop.run_until_complete(task)
                 except asyncio.CancelledError:
                     return {"status": "Skipped", "message": "Cancelled", "data": ""}
                 finally:
+                    with self._scripts_lock:
+                        self.scripts[ident] = None
                     loop.close()
             if result is None:
                 result = orca.ExecutionResult.success()
@@ -182,18 +190,24 @@ class Host:
             self.backend.ui.submit(self.backend.message_box, f"{name}\n\n{exc}", "Script Plugin Failed", "ok", "error")
             return {"status": "FatalError", "message": str(exc), "data": ""}
         finally:
-            self.scripts.pop(ident, None)
+            with self._scripts_lock:
+                self.scripts.pop(ident, None)
             _runtime.current_plugin.reset(token)
 
+    @inline
     def script_cancel(self, params):
         ident = (params.get("plugin"), params.get("capability"))
-        entry = self.scripts.get(ident)
-        if not entry:
-            return {"cancelled": False}
-        loop, task, cap = entry
-        loop.call_soon_threadsafe(task.cancel)
+        with self._scripts_lock:
+            entry = self.scripts.get(ident)
+            if not entry:
+                return {"cancelled": False}
+            loop, task, cap = entry
+            try:
+                loop.call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                return {"cancelled": False}
         if hasattr(cap, "on_cancelled"):
-            self.backend.safe_invoke(ident[0], "on_cancelled", cap.on_cancelled)
+            threading.Thread(target=self.backend.safe_invoke, args=(ident[0], "on_cancelled", cap.on_cancelled), daemon=True).start()
         return {"cancelled": True}
 
     def pipeline_run(self, params):
@@ -247,6 +261,7 @@ class Host:
             self.cancels.pop(job, None)
         return {"results": results, "failed": failed, "message": message}
 
+    @inline
     def pipeline_cancel(self, params):
         ev = self.cancels.get(params.get("job", ""))
         if ev:
@@ -272,9 +287,9 @@ class Host:
         was = plugin.enabled.get(name, True)
         plugin.set_enabled(name, enabled)
         if was and not enabled:
-            self.backend.safe_invoke(plugin.key, "on_unload", cap.on_unload)
+            self.ui.call(self.backend.safe_invoke, plugin.key, "on_unload", cap.on_unload, timeout=60)
         elif enabled and not was:
-            self.backend.safe_invoke(plugin.key, "on_load", cap.on_load)
+            self.ui.call(self.backend.safe_invoke, plugin.key, "on_load", cap.on_load, timeout=60)
         self.backend.emit("plugins")
         return {}
 

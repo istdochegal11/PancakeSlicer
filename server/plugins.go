@@ -67,7 +67,10 @@ type pluginContext struct {
 	Process string `json:"process"`
 }
 
-var errPluginsUnavailable = errors.New("The plugin host isn't running.")
+var (
+	errPluginsUnavailable = errors.New("The plugin host isn't running.")
+	shutdownPlugins       func()
+)
 
 func newPluginHost(s *Server) *pluginHost {
 	h := &pluginHost{s: s, python: s.cfg.Python, dataDir: filepath.Join(s.cfg.DataDir, "plugins"), catalog: filepath.Join(s.cfg.Resources, "catalog"),
@@ -77,6 +80,7 @@ func newPluginHost(s *Server) *pluginHost {
 		h.lastErr = err.Error()
 		return h
 	}
+	shutdownPlugins = h.stop
 	go h.supervise()
 	go h.worldLoop()
 	return h
@@ -116,10 +120,9 @@ func (h *pluginHost) supervise() {
 }
 
 func (h *pluginHost) runOnce() error {
-	cmd := exec.Command(h.python, "-I", "-m", "pancake_pluginhost")
+	cmd := exec.CommandContext(context.Background(), h.python, "-I", "-m", "pancake_pluginhost")
 	cmd.Dir = h.dataDir
-	cmd.Env = append(os.Environ(), "ORCA_PLUGINHOST_DATA="+h.dataDir, "ORCA_PLUGINHOST_CATALOG="+h.catalog, "PYTHONUNBUFFERED=1", "PYTHONDONTWRITEBYTECODE=1")
-	cmd.Env = filterEnv(cmd.Env, "ORCA_WEB_BEARER_TOKEN", "ORCA_WEB_RELEASE_TOKEN")
+	cmd.Env = append(pluginEnv(os.Environ()), "ORCA_PLUGINHOST_DATA="+h.dataDir, "ORCA_PLUGINHOST_CATALOG="+h.catalog, "PYTHONUNBUFFERED=1", "PYTHONDONTWRITEBYTECODE=1")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -169,9 +172,12 @@ func (h *pluginHost) runOnce() error {
 	h.pending = map[int64]chan pluginReply{}
 	h.mu.Unlock()
 	for _, ch := range pending {
-		ch <- pluginReply{Error: &struct {
+		select {
+		case ch <- pluginReply{Error: &struct {
 			Message string `json:"message"`
-		}{errPluginsUnavailable.Error()}}
+		}{errPluginsUnavailable.Error()}}:
+		default:
+		}
 	}
 	h.subsMu.Lock()
 	h.surfaces, h.dialogs, h.progress = map[string]json.RawMessage{}, map[string]json.RawMessage{}, map[string]json.RawMessage{}
@@ -182,17 +188,13 @@ func (h *pluginHost) runOnce() error {
 	return waitErr
 }
 
-func filterEnv(env []string, drop ...string) []string {
-	out := env[:0]
+func pluginEnv(env []string) []string {
+	var out []string
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
-		keep := true
-		for _, d := range drop {
-			if name == d {
-				keep = false
-			}
-		}
-		if keep {
+		switch {
+		case name == "PATH", name == "TZ", name == "LANG", name == "TMPDIR", name == "SSL_CERT_FILE", name == "SSL_CERT_DIR",
+			strings.HasPrefix(name, "LC_"), strings.HasPrefix(name, "ORCA_PLUGINHOST_"):
 			out = append(out, kv)
 		}
 	}
@@ -207,12 +209,17 @@ func (h *pluginHost) stop() {
 	if stdin != nil {
 		stdin.Close()
 	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if running, _, _ := h.status(); !running {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if cmd != nil && cmd.Process != nil {
-		done := make(chan struct{})
-		go func() { cmd.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
+		if cmd.Cancel != nil {
+			cmd.Cancel()
+		} else {
 			cmd.Process.Kill()
 		}
 	}
@@ -288,9 +295,13 @@ func (h *pluginHost) handle(line []byte) {
 		}
 		h.mu.Lock()
 		ch := h.pending[*msg.ID]
+		delete(h.pending, *msg.ID)
 		h.mu.Unlock()
 		if ch != nil {
-			ch <- pluginReply{Result: msg.Result, Error: msg.Error}
+			select {
+			case ch <- pluginReply{Result: msg.Result, Error: msg.Error}:
+			default:
+			}
 		}
 		return
 	}
@@ -363,6 +374,19 @@ func (h *pluginHost) track(event json.RawMessage) {
 		case "close":
 			delete(h.progress, string(head.ID))
 		}
+	case "surface_show":
+		var show struct {
+			Show bool `json:"show"`
+		}
+		if json.Unmarshal(event, &show) == nil {
+			if s, ok := h.surfaces[string(head.Surface)]; ok {
+				var m map[string]any
+				if json.Unmarshal(s, &m) == nil {
+					m["hidden"] = !show.Show
+					h.surfaces[string(head.Surface)], _ = json.Marshal(m)
+				}
+			}
+		}
 	}
 }
 
@@ -392,7 +416,10 @@ func (h *pluginHost) subscribe() (chan []byte, func()) {
 	h.notify("clients", map[string]int{"count": n})
 	return ch, func() {
 		h.subsMu.Lock()
-		delete(h.subs, ch)
+		if _, ok := h.subs[ch]; ok {
+			delete(h.subs, ch)
+			close(ch)
+		}
 		n := len(h.subs)
 		h.subsMu.Unlock()
 		h.notify("clients", map[string]int{"count": n})
@@ -419,22 +446,29 @@ func (h *pluginHost) broadcastRaw(event []byte) {
 		select {
 		case ch <- event:
 		default:
+			delete(h.subs, ch)
+			close(ch)
 		}
 	}
 }
 
 func (h *pluginHost) setContext(c pluginContext) bool {
+	return h.updateContext(func(*pluginContext) pluginContext { return c })
+}
+
+func (h *pluginHost) updateContext(change func(*pluginContext) pluginContext) bool {
 	h.ctxMu.Lock()
-	changed := h.current != c
 	previous := h.current
+	c := change(&previous)
+	changed := h.current != c
 	h.current = c
 	h.ctxMu.Unlock()
 	if changed {
 		h.wake()
-		if previous.Printer != "" && previous.Printer != c.Printer {
+		if previous.Printer != "" && c.Printer != "" && previous.Printer != c.Printer {
 			h.fire("PresetSelected", map[string]any{"name": h.s.libraryName("printers", c.Printer), "msg": "printer", "previous_name": h.s.libraryName("printers", previous.Printer)})
 		}
-		if previous.Process != "" && previous.Process != c.Process {
+		if previous.Process != "" && c.Process != "" && previous.Process != c.Process {
 			h.fire("PresetSelected", map[string]any{"name": h.s.libraryName("processes", c.Process), "msg": "print", "previous_name": h.s.libraryName("processes", previous.Process)})
 		}
 	}
@@ -464,18 +498,20 @@ func (h *pluginHost) fire(event string, ctx map[string]any) {
 
 func (h *pluginHost) worldLoop() {
 	last := ""
+	timer := time.NewTimer(30 * time.Second)
+	defer timer.Stop()
 	for !h.stopping.Load() {
 		changed := h.s.library.wait()
+		timer.Reset(30 * time.Second)
 		select {
 		case <-changed:
 		case <-h.poke:
-		case <-time.After(30 * time.Second):
+		case <-timer.C:
 		}
 		if world, err := h.s.pluginWorld(h.context()); err == nil {
 			b, _ := json.Marshal(world)
-			if string(b) != last {
+			if string(b) != last && h.send(pluginMessage{Method: "world.update", Params: b}) == nil {
 				last = string(b)
-				h.send(pluginMessage{Method: "world.update", Params: b})
 			}
 		}
 	}
@@ -532,9 +568,7 @@ func (h *pluginHost) handleRequest(method string, params json.RawMessage) (any, 
 		if h.s.libraryName("printers", p.Printer) == "" {
 			return nil, errors.New("unknown printer")
 		}
-		c := h.context()
-		c.Printer = p.Printer
-		h.setContext(c)
+		h.updateContext(func(c *pluginContext) pluginContext { next := *c; next.Printer = p.Printer; return next })
 		h.broadcast(map[string]any{"kind": "select_printer", "printer": p.Printer})
 		return map[string]bool{"ok": true}, nil
 	}

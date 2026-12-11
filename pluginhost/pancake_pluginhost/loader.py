@@ -218,7 +218,10 @@ def safe_extract(wheel, target):
     root = os.path.realpath(tmp)
     with zipfile.ZipFile(wheel) as zf:
         seen = set()
-        for info in zf.infolist():
+        infos = zf.infolist()
+        if len(infos) > 20000 or sum(i.file_size for i in infos) > 1 << 30:
+            raise ValueError("the wheel unpacks to more than 1 GiB or 20000 files")
+        for info in infos:
             name = info.filename
             if name.startswith("/") or "\\" in name or any(part in ("..", "") for part in name.rstrip("/").split("/")):
                 raise ValueError(f"unsafe path in wheel: {name}")
@@ -260,10 +263,17 @@ def _import(plugin):
     for name in [m for m in sys.modules if m == modname or m.startswith(modname + ".")]:
         del sys.modules[name]
     importlib.invalidate_caches()
+    roots = [os.path.realpath(plugin.folder)]
     try:
         return importlib.import_module(modname)
     finally:
-        plugin.modules = [m for m in sys.modules if m not in before]
+        owned = []
+        for name in [m for m in sys.modules if m not in before]:
+            path = getattr(sys.modules.get(name), "__file__", None) or ""
+            real = os.path.realpath(path) if path else ""
+            if name == modname or name.startswith(modname + ".") or any(real.startswith(r + os.sep) for r in roots):
+                owned.append(name)
+        plugin.modules = owned
 
 
 def unload(plugin, backend):

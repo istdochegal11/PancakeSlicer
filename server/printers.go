@@ -693,7 +693,8 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sendPath := j.OutputPath(j.Request.Output)
-	if processed, _, err := s.postProcess(r.Context(), j, orcaHostNames[p.Kind], filename); err != nil {
+	processed, cleanupProcessed, err := s.postProcess(r.Context(), j, orcaHostNames[p.Kind], filename)
+	if err != nil {
 		var pipeline *pluginPipelineError
 		if errors.As(err, &pipeline) {
 			writeJSON(w, 409, map[string]string{"error": "A plugin stopped the upload: " + pipeline.message, "code": "plugin_post_process_failed"})
@@ -701,10 +702,12 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		}
 		fail(w, 500, "http_internal", "plugin post-processing failed: "+err.Error())
 		return
-	} else if processed != "" {
+	}
+	if processed != "" {
 		sendPath = processed
 	}
 	f, err := os.Open(sendPath)
+	cleanupProcessed()
 	if err != nil {
 		fail(w, 404, "download_link_has_expired")
 		return

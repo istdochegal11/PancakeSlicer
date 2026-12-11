@@ -15,7 +15,7 @@ class RpcError(Exception):
 
 
 class Channel:
-    def __init__(self, handlers, workers=8):
+    def __init__(self, handlers, workers=32):
         self._handlers = handlers
         self._in = os.fdopen(os.dup(0), "rb", buffering=0)
         self._out = os.fdopen(os.dup(1), "wb", buffering=0)
@@ -38,7 +38,12 @@ class Channel:
         data = json.dumps(message, ensure_ascii=False, default=str, separators=(",", ":")).encode("utf-8") + b"\n"
         with self._write_lock:
             try:
-                self._out.write(data)
+                view = memoryview(data)
+                while view:
+                    written = self._out.write(view)
+                    if not written:
+                        raise OSError("short write")
+                    view = view[written:]
             except OSError:
                 self.closed.set()
 
