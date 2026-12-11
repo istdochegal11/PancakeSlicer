@@ -57,7 +57,7 @@ class Plugin:
         for c in self.capabilities:
             name = c.get_name()
             caps.append({"name": name, "type": c.get_type().name, "enabled": self.enabled.get(name, True), "has_config_ui": _safe_bool(c.has_config_ui),
-                         "pipeline_active": self.pipeline.get(name, True) if isinstance(c, orca.slicing.SlicingPipelineCapabilityBase) else False})
+                         "pipeline_active": self.pipeline.get(name, False) if isinstance(c, orca.slicing.SlicingPipelineCapabilityBase) else False})
         return {"key": self.key, "folder": os.path.basename(self.folder), "name": self.name, "version": self.version, "description": self.description, "author": self.author,
                 "status": self.status, "error": self.error, "permissions": self.permissions, "dependencies": self.dependencies, "capabilities": caps}
 
@@ -343,7 +343,7 @@ def _load_locked(plugin, backend):
         pipeline = state.get("pipeline", {})
         plugin.capabilities = caps
         plugin.enabled = {c.get_name(): bool(enabled.get(c.get_name(), True)) for c in caps}
-        plugin.pipeline = {c.get_name(): bool(pipeline.get(c.get_name(), True)) for c in caps if isinstance(c, orca.slicing.SlicingPipelineCapabilityBase)}
+        plugin.pipeline = {c.get_name(): bool(pipeline.get(c.get_name(), False)) for c in caps if isinstance(c, orca.slicing.SlicingPipelineCapabilityBase)}
         state["enabled"], state["pipeline"], state["version"] = plugin.enabled, plugin.pipeline, plugin.version
         write_state(plugin, state)
         for cap in caps:

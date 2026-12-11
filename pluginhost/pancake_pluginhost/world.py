@@ -186,7 +186,7 @@ class WorldView:
         self.selected_printer = selected_printer
         self.selected_process = process
 
-    def bundle(self, edits):
+    def bundle(self, edits, process_extra=None):
         def edited(presets, name, edit):
             base = next((p for p in reversed(presets) if p.name == name), None)
             if base is None or not edit:
@@ -194,7 +194,9 @@ class WorldView:
             return Preset(base.type, base.name, {**base._config, **edit}, file=base.file, is_system=base.is_system, is_user=base.is_user(), is_dirty=True, bundle_id=base.bundle_id, is_visible=base.is_visible, is_compatible=base.is_compatible)
 
         printers = PresetCollection(self.printers, self.selected_printer, edited(self.printers, self.selected_printer, edits.get("printer")))
-        prints = PresetCollection(self.processes, self.selected_process, edited(self.processes, self.selected_process, edits.get("process")))
+        process_edits = {**(process_extra or {}), **(edits.get("process") or {})}
+        processes = [Preset(p.type, p.name, {**p._config, **(process_extra or {})}, file=p.file, is_system=p.is_system, is_user=p.is_user(), bundle_id=p.bundle_id, is_visible=p.is_visible, is_compatible=p.is_compatible) if p.name == self.selected_process else p for p in self.processes]
+        prints = PresetCollection(processes, self.selected_process, edited(processes, self.selected_process, process_edits))
         first = next((n for n in self.slot_names if n), "")
         fedits = edits.get("filament") or {}
         filaments = PresetCollection(self.filaments, first, edited(self.filaments, first, fedits.get(first)))
@@ -225,6 +227,10 @@ class WorldView:
         full["printer_settings_id"] = self.selected_printer
         full["print_settings_id"] = self.selected_process
         return PresetBundle(prints, printers, filaments, list(self.slot_names), full)
+
+    def connection_config(self):
+        conn = self.connections.get((self.printer or {}).get("id"), {})
+        return {k: str(conn[k]) for k in CONNECTION_KEYS if conn.get(k)}
 
     def default_colour(self, name):
         fid = self.filament_ids.get(name)

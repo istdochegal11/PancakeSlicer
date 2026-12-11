@@ -214,10 +214,12 @@ class Host:
         step_name = params.get("step", "psGCodePostProcess")
         step = orca.slicing.Step[step_name]
         config = read_ini(params.get("config_path")) if params.get("config_path") else dict(self.backend.preset_bundle()._full_config)
-        listed = set()
-        if config.get("slicing_pipeline_plugin"):
-            from .world import unescape_strings
-            listed = set(unescape_strings(config["slicing_pipeline_plugin"]))
+        from .world import escape_strings, unescape_strings
+        for key, value in self.backend.world().connection_config().items():
+            if not config.get(key):
+                config[key] = value
+        listed = set(unescape_strings(config["slicing_pipeline_plugin"])) if config.get("slicing_pipeline_plugin") else set()
+        config["slicing_pipeline_plugin"] = escape_strings(sorted(listed | set(self.backend.active_pipeline())))
         job = params.get("job", "")
         cancel = threading.Event()
         self.cancels[job] = cancel
@@ -231,7 +233,7 @@ class Host:
                         continue
                     if only and name not in only:
                         continue
-                    if not (plugin.pipeline.get(name, True) or name in listed):
+                    if not (plugin.pipeline.get(name, False) or name in listed):
                         continue
                     if cancel.is_set():
                         break

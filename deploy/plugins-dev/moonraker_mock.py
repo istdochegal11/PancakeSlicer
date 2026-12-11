@@ -374,6 +374,8 @@ ROUTES = {
     "/server/spoolman/proxy": {"POST": spoolman_proxy},
     "/server/database/item": {"GET": database_get, "POST": database_post},
     "/server/files/metadata": {"GET": file_metadata},
+    "/printer/gcode/script": {"POST": lambda args: print(f"gcode script: {args.get('script', '')}", file=sys.stderr, flush=True) or "ok"},
+    "/printer/print/start": {"POST": lambda args: print(f"print start: {args.get('filename', '')}", file=sys.stderr, flush=True) or "ok"},
 }
 
 RPC_METHODS = {

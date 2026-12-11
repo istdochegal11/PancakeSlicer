@@ -10,7 +10,7 @@ from concurrent.futures import Future
 import orca
 from orca import _runtime
 
-from .world import Options, WorldView, unescape_strings
+from .world import Options, WorldView, escape_strings, unescape_strings
 
 log = logging.getLogger("pluginhost")
 
@@ -171,8 +171,7 @@ class Backend:
         page = self.pages.get(page_id)
         if not page:
             raise KeyError("no such page")
-        payload = json.dumps(data, ensure_ascii=False)
-        self.ui.submit(self.safe_invoke, page["plugin"], "on_message", page["capability"].on_message, payload)
+        self.ui.submit(self.safe_invoke, page["plugin"], "on_message", page["capability"].on_message, data)
 
     def open_surface(self, kind, html, title, width, height, on_message, on_close, on_submit, modal=False, dock=""):
         sid = self._next()
@@ -331,8 +330,16 @@ class Backend:
     def selected_printer(self):
         return None
 
+    def active_pipeline(self):
+        names = []
+        for plugin in list(self.plugins.values()):
+            for cap in plugin.capabilities:
+                if isinstance(cap, orca.slicing.SlicingPipelineCapabilityBase) and plugin.enabled.get(cap.get_name(), True) and plugin.pipeline.get(cap.get_name(), False):
+                    names.append(cap.get_name())
+        return names
+
     def preset_bundle(self):
-        return self.world().bundle(self.edits)
+        return self.world().bundle(self.edits, {"slicing_pipeline_plugin": escape_strings(self.active_pipeline())})
 
     def _local_root(self):
         return os.path.join(self.paths.orca, "user", "default", "_local")
@@ -454,6 +461,7 @@ class Backend:
                 self.log_event("info", _runtime.current_plugin.get(), f"{category} settings changed by the plugin only apply to what plugins see, not to slicing in PancakeSlicer: {', '.join(ignored)}")
         if category == "process" and "slicing_pipeline_plugin" in values:
             wanted = set(unescape_strings(values["slicing_pipeline_plugin"]))
+            self.edits["process"].pop("slicing_pipeline_plugin", None)
             for plugin in self.plugins.values():
                 for cap in plugin.capabilities:
                     if isinstance(cap, orca.slicing.SlicingPipelineCapabilityBase):
