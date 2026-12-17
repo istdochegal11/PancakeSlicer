@@ -1,3 +1,4 @@
+import { expandFilename } from './filename-template';
 import { ownValues } from './profiles/view';
 import { failureCode, responseError, type ApiError } from './api/access';
 import { savePreferences } from './saved-preferences';
@@ -565,24 +566,21 @@ export function cancelSlice() {
 
 export function exportFilename(s = getState()): string {
   const base = s.job.calib ?? (s.projectName ?? s.project?.name ?? s.objects[0]?.name)?.replace(/\.(stl|obj|3mf|drc)$/i, '') ?? 'plate';
-  const time = Number((s.job.status?.record as { text_summary?: Record<string, string> } | undefined)?.text_summary?.estimated_time_s);
+  const record = s.job.status?.record as { text_summary?: Record<string, string>; statistics?: Record<string, unknown> } | undefined;
+  const time = Number(record?.text_summary?.estimated_time_s);
+  const stat = (key: string) => { const v = Number(record?.statistics?.[key]); return Number.isFinite(v) ? { [key]: v } : {}; };
   const firstTool = Math.max(0, Math.min(...s.objects.map((o) => o.extruder - 1)));
+  const weight = Number(record?.statistics?.total_weight_g), usedMm = Number(record?.statistics?.total_used_filament_mm);
   const vars: Config = {
     ...effectiveConfig(s, 'machine'), ...effectiveConfig(s, 'filament'), ...effectiveConfig(s, 'process'),
-    input_filename_base: base, initial_tool: firstTool, initial_extruder: firstTool,
-    ...(Number.isFinite(time) ? { print_time: shortTime(time) } : {}),
+    input_filename_base: base, initial_tool: firstTool, initial_extruder: firstTool, initial_no_support_extruder: firstTool,
+    ...(Number.isFinite(time) ? { print_time: shortTime(time), normal_print_time: shortTime(time) } : {}),
+    ...(Number.isFinite(weight) ? { total_weight: weight, extruded_weight_total: weight } : {}),
+    ...(Number.isFinite(usedMm) ? { used_filament: usedMm / 1000 } : {}),
+    ...stat('total_cost'), ...stat('total_toolchanges'),
   };
-  let unknown = false;
-  const at = (v: ConfigValue | undefined, i: number) => {
-    const list = Array.isArray(v) ? v : typeof v === 'string' && v.includes(';') ? v.split(';') : [v];
-    return list[Math.min(i, list.length - 1)];
-  };
-  const name = String(vars.filename_format ?? '').replace(/[{[]([a-z_]+)(?:\[([a-z_0-9]+)\])?[}\]]/g, (_, key: string, idx?: string) => {
-    const v = idx === undefined ? vars[key] : at(vars[key], /^\d+$/.test(idx) ? Number(idx) : Number(vars[idx] ?? 0));
-    if (v === undefined || v === '') unknown = true;
-    return String(Array.isArray(v) ? v[0] : v);
-  });
-  const stem = !name || unknown ? base : name.replace(/\.gcode$/i, '').replace(/[<>:/\\|?*"]/g, '_');
+  const name = expandFilename(String(vars.filename_format ?? ''), vars);
+  const stem = !name ? base : name.replace(/\.gcode$/i, '').replace(/[<>:/\\|?*"]/g, '_');
   return `${stem}.${outputKind(s)}`;
 }
 
