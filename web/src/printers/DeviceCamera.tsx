@@ -105,6 +105,67 @@ function MP4Camera({ url, onError, onRatio }: { url: string; onError(message: st
   return <video ref={video} autoPlay muted playsInline aria-label="Live printer camera" onResize={(e) => { const v = e.currentTarget; if (v.videoWidth && v.videoHeight) onRatio(v.videoWidth / v.videoHeight); }} />;
 }
 
+function headerEnd(data: Uint8Array) {
+  for (let i = 0; i + 3 < data.length; i++) {
+    if (data[i] === 13 && data[i + 1] === 10 && data[i + 2] === 13 && data[i + 3] === 10) return i;
+  }
+  return -1;
+}
+
+function MJPEGCamera({ url, onError, onRatio }: { url: string; onError(message: string): void; onRatio(ratio: number): void }) {
+  const image = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const abort = new AbortController();
+    let shown = '';
+    const show = (frame: Uint8Array) => {
+      const element = image.current;
+      if (!element) return;
+      const next = URL.createObjectURL(new Blob([frame as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }));
+      element.src = next;
+      if (shown) URL.revokeObjectURL(shown);
+      shown = next;
+    };
+    const run = async () => {
+      try {
+        const response = await fetch(url, { signal: abort.signal });
+        if (!response.ok) throw await responseError(response);
+        if (!response.body) throw new Error('Live camera streaming isn\'t supported in this browser.');
+        const reader = response.body.getReader(), decoder = new TextDecoder();
+        let chunks: Uint8Array[] = [], size = 0, need = 0;
+        while (!abort.signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) throw new Error('Camera stream disconnected');
+          chunks.push(value); size += value.length;
+          if (need && size < need) continue;
+          let data = new Uint8Array(size), at = 0;
+          for (const chunk of chunks) { data.set(chunk, at); at += chunk.length; }
+          need = 0;
+          for (;;) {
+            const end = headerEnd(data);
+            if (end < 0) {
+              if (data.length > 64 << 10) throw new Error('The camera sent an invalid video stream.');
+              break;
+            }
+            const length = Number(/content-length:\s*(\d+)/i.exec(decoder.decode(data.subarray(0, end)))?.[1]);
+            if (!Number.isSafeInteger(length) || length > 16 << 20) throw new Error('The camera sent an invalid video stream.');
+            if (data.length < end + 4 + length) { need = end + 4 + length; break; }
+            show(data.slice(end + 4, end + 4 + length));
+            data = data.slice(end + 4 + length);
+          }
+          chunks = [data]; size = data.length;
+        }
+      } catch (error) { if (!abort.signal.aborted) onError(error instanceof Error ? error.message : 'Camera unavailable'); }
+      finally { abort.abort(); }
+    };
+    void run();
+    return () => {
+      abort.abort();
+      if (shown) URL.revokeObjectURL(shown);
+    };
+  }, [url, onError]);
+  return <img ref={image} alt="Live printer camera" onLoad={(e) => { const img = e.currentTarget; if (img.naturalWidth && img.naturalHeight) onRatio(img.naturalWidth / img.naturalHeight); }} />;
+}
+
 function PrinterStill({ cover }: { cover?: string }) {
   const [failed, fail] = useState<string>();
   return cover && failed !== cover ? <img className="device-camera-still" src={cover} alt="" onError={() => fail(cover)} /> : null;
@@ -151,7 +212,7 @@ export function DeviceCamera({ printer, cover, light, lightLabel, cameraLabel, b
       : <><div className="device-camera-frame" style={{ aspectRatio: ratio }}>
         {loading ? <p role="status">Connecting camera…</p>
           : !camera ? <p>No LAN camera set up</p>
-          : camera.format === 'mjpeg' ? <img key={`${camera.url}:${attempt}`} src={camera.url} alt="Live printer camera" onLoad={(e) => { const img = e.currentTarget; if (img.naturalWidth && img.naturalHeight) setRatio(img.naturalWidth / img.naturalHeight); }} onError={() => setError('Oops! Couldn\'t connect to the camera—check your printer\'s access code and make sure LAN Liveview is turned on.')} />
+          : camera.format === 'mjpeg' ? <MJPEGCamera key={`${camera.url}:${attempt}`} url={camera.url} onError={setError} onRatio={setRatio} />
           : <MP4Camera key={`${camera.url}:${attempt}`} url={camera.url} onError={setError} onRatio={setRatio} />}
       </div><div className="device-camera-toolbar">
         <span className="device-camera-label">{cameraLabel ?? camera?.name ?? 'Camera'}</span>
