@@ -323,17 +323,27 @@ type sdcpConn struct {
 
 func dialSDCP(ctx context.Context, p *PrinterConfig) (*sdcpConn, error) {
 	base, _ := url.Parse(p.URL)
-	host := net.JoinHostPort(base.Hostname(), "3030")
-	target, err := p.hosts.resolve(ctx, &url.URL{Scheme: base.Scheme, Host: host})
+	return dialWebSocket(ctx, p, &url.URL{Scheme: base.Scheme, Host: net.JoinHostPort(base.Hostname(), "3030"), Path: "/websocket"}, nil, "The printer refused the SDCP connection on port 3030.")
+}
+
+// dialWebSocket opens a minimal RFC 6455 client connection to target (an http or https URL),
+// sending header with the upgrade request; refused is the error when the printer declines.
+func dialWebSocket(ctx context.Context, p *PrinterConfig, target *url.URL, header http.Header, refused string) (*sdcpConn, error) {
+	base, _ := url.Parse(p.URL)
+	host := target.Host
+	if target.Port() == "" {
+		host = net.JoinHostPort(target.Hostname(), map[bool]string{true: "443", false: "80"}[target.Scheme == "https"])
+	}
+	addr, err := p.hosts.resolve(ctx, &url.URL{Scheme: target.Scheme, Host: host})
 	if err != nil {
 		return nil, err
 	}
-	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", target.String())
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", addr.String())
 	if err != nil {
 		return nil, netError(err, "the printer")
 	}
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
-	if base.Scheme == "https" {
+	if target.Scheme == "https" {
 		tc := tls.Client(conn, p.tlsConfig(base.Hostname()))
 		if err := tc.HandshakeContext(ctx); err != nil {
 			conn.Close()
@@ -345,7 +355,9 @@ func dialSDCP(ctx context.Context, p *PrinterConfig) (*sdcpConn, error) {
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	key := base64.StdEncoding.EncodeToString(nonce[:])
-	fmt.Fprintf(conn, "GET /websocket HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", host, key)
+	var extra strings.Builder
+	header.Write(&extra)
+	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n%s\r\n", cmpOr(target.EscapedPath(), "/"), target.Host, key, extra.String())
 	resp, err := http.ReadResponse(c.br, nil)
 	if err != nil {
 		c.stop()
@@ -357,7 +369,7 @@ func dialSDCP(ctx context.Context, p *PrinterConfig) (*sdcpConn, error) {
 	if resp.StatusCode != http.StatusSwitchingProtocols || resp.Header.Get("Sec-WebSocket-Accept") != base64.StdEncoding.EncodeToString(accept[:]) {
 		c.stop()
 		conn.Close()
-		return nil, errors.New("The printer refused the SDCP connection on port 3030.")
+		return nil, errors.New(refused)
 	}
 	conn.SetDeadline(time.Time{})
 	return c, nil

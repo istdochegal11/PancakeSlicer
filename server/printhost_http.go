@@ -37,6 +37,9 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 			return "", err
 		}
 	}
+	// A Snapmaker U1 starts from its own RPC after the upload, with the head map and options.
+	u1 := u.start && p.Kind == "moonraker" && snapmakerU1(ctx, h, base)
+	printNow := u.start && !u1
 	build := func() (*http.Request, error) {
 		body := progressReader{io.NewSectionReader(u.file, 0, u.size), u.progress}
 		switch p.Kind {
@@ -57,7 +60,7 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 		case "repetier":
 			return repetierUpload(ctx, base, u, body)
 		default:
-			return multipartUpload(ctx, base.JoinPath("server/files/upload").String(), "file", u.filename, u.size, body, [][2]string{{"root", "gcodes"}, {"print", fmt.Sprint(u.start)}})
+			return multipartUpload(ctx, base.JoinPath("server/files/upload").String(), "file", u.filename, u.size, body, [][2]string{{"root", "gcodes"}, {"print", fmt.Sprint(printNow)}})
 		}
 	}
 	var resp *http.Response
@@ -89,7 +92,14 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 	case resp.StatusCode < 200 || resp.StatusCode > 299:
 		return "", fmt.Errorf("The printer returned HTTP %d%s", resp.StatusCode, printerMessage(resp))
 	}
-	if u.start && p.Kind == "moonraker" {
+	if u1 {
+		u.starting()
+		if err := startSnapmakerU1(ctx, u, base); err != nil {
+			return "", err
+		}
+		return "Uploaded " + u.filename + " to " + p.Name + " and started printing.", nil
+	}
+	if printNow && p.Kind == "moonraker" {
 		var reply struct {
 			Started bool `json:"print_started"`
 			Queued  bool `json:"print_queued"`

@@ -242,6 +242,7 @@ var failureTexts = map[string]failureText{
 	"printer_doesnt_have_network":          {Text: "This printer doesn't have a network connection set up yet."},
 	"printer_doesnt_have_network_2":        {Text: "This printer doesn't have a network connection that supports remote commands."},
 	"printer_isnt_connected_over":          {Text: "This printer isn't connected over LAN."},
+	"head_map_invalid":                     {Text: "The toolhead assignment isn't valid for this printer."},
 	"printer_isnt_connected_add":           {Text: "This printer isn't connected yet—add a connection in its Connection settings."},
 	"printer_network_connections_disabled": {Text: "Printer network connections are disabled on this server."},
 	"printer_store_conflict":               {Text: "%s"},

@@ -585,6 +585,47 @@ func (s *Server) getSendPlan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, plan)
 }
 
+func (s *Server) getU1SendPlan(w http.ResponseWriter, r *http.Request) {
+	j := s.job(w, r)
+	if j == nil {
+		return
+	}
+	p := s.sends.printer(r.URL.Query().Get("printer"))
+	if p == nil || p.Kind != "moonraker" {
+		fail(w, 404, "printer_isnt_connected_over")
+		return
+	}
+	if j.AwaitFinished(r.Context()) != StateDone || j.Request.Output != "gcode" {
+		fail(w, 409, "wait_slicing_finish_before")
+		return
+	}
+	f, err := os.Open(j.OutputPath("gcode"))
+	if err != nil {
+		fail(w, 404, "download_link_has_expired")
+		return
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		fail(w, 500, "couldnt_read_exported_print")
+		return
+	}
+	secret, err := p.secret()
+	if err != nil {
+		fail(w, 409, "printer_store_conflict", err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	heads, err := queryU1Heads(ctx, p, secret)
+	if err != nil {
+		fail(w, 502, "printer_store_upstream", redact(err.Error(), secret))
+		return
+	}
+	filaments := gcodeFilaments(f, st.Size())
+	writeJSON(w, 200, u1Plan{Heads: heads, Filaments: filaments, Map: u1AutoMap(filaments, heads)})
+}
+
 func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 	j := s.job(w, r)
 	if j == nil {
@@ -603,6 +644,7 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		Timelapse     bool     `json:"timelapse"`
 		VibrationCali *bool    `json:"vibration_cali"`
 		Override      []string `json:"override"`
+		HeadMap       [][2]int `json:"head_map"`
 	}
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
 	if err != nil {
@@ -621,6 +663,16 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 	if p.Kind == "bambu-connect" {
 		fail(w, 409, "bambu_connect_opens_files")
 		return
+	}
+	if len(body.HeadMap) > u1MaxFilaments {
+		fail(w, 400, "head_map_invalid")
+		return
+	}
+	for _, pair := range body.HeadMap {
+		if p.Kind != "moonraker" || pair[0] < 0 || pair[0] >= u1MaxFilaments || pair[1] < 0 || pair[1] >= u1Heads {
+			fail(w, 400, "head_map_invalid")
+			return
+		}
 	}
 	start := body.Start == nil || *body.Start
 	filename := j.DownloadName()
@@ -758,7 +810,7 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 	m.history.record(view)
 	m.hub.changed()
 	audit(map[string]any{"event": "send_accepted", "job_id": j.ID, "printer": p.Printer, "kind": p.Kind, "client": client, "start_print": start, "bytes": st.Size()})
-	options := bambuOptions{bedLeveling: body.BedLeveling == nil && p.Kind != "elegoolink" || body.BedLeveling != nil && *body.BedLeveling, flowCali: body.FlowCali, timelapse: body.Timelapse, vibrationCali: body.VibrationCali == nil || *body.VibrationCali, amsMapping: amsMapping, amsMapping2: amsMapping2}
+	options := bambuOptions{bedLeveling: body.BedLeveling == nil && p.Kind != "elegoolink" || body.BedLeveling != nil && *body.BedLeveling, flowCali: body.FlowCali, timelapse: body.Timelapse, vibrationCali: body.VibrationCali == nil || *body.VibrationCali, amsMapping: amsMapping, amsMapping2: amsMapping2, headMap: body.HeadMap}
 	for _, t := range amsMapping {
 		options.useAMS = options.useAMS || t >= 0
 	}
@@ -805,6 +857,7 @@ type bambuOptions struct {
 	bedLeveling, flowCali, timelapse, vibrationCali, useAMS bool
 	amsMapping                                              []int
 	amsMapping2                                             []bambuTrayAddress
+	headMap                                                 [][2]int
 }
 
 func (s *Server) runSend(ctx context.Context, stopTimeout context.CancelFunc, j *Job, t *Transfer, p *PrinterConfig, f *os.File, client string, options bambuOptions, resend bool) {

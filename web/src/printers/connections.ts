@@ -97,6 +97,24 @@ export async function readSendPlan(job: string, printer: string): Promise<SendPl
   return ((await r.json()) as { slots: SendPlanSlot[] }).slots;
 }
 
+export interface U1Head { head: number; loaded: boolean; type?: string; sub_type?: string; color?: string }
+export interface U1SendPlan { heads: U1Head[]; filaments: { filament: number; type?: string; color?: string; used: boolean }[]; map: [number, number][] }
+export async function readU1SendPlan(job: string, printer: string): Promise<U1SendPlan> {
+  const r = await fetch(appUrl(`/api/jobs/${encodeURIComponent(job)}/send/u1?printer=${encodeURIComponent(printer)}`), { cache: 'no-store' });
+  if (!r.ok) throw await responseError(r);
+  return await r.json() as U1SendPlan;
+}
+const family = (t?: string) => (t ?? '').toUpperCase().trim().split(/[-+ ]/)[0];
+export function u1HeadWarnings(plan: U1SendPlan, map: Record<number, number>): string[] {
+  return plan.filaments.filter((f) => f.used).flatMap((f) => {
+    const h = plan.heads[map[f.filament]];
+    if (!h) return [];
+    if (!h.loaded) return [`Filament ${f.filament + 1} → T${h.head + 1}: the toolhead is empty.`];
+    if (f.type && h.type && family(f.type) !== family(h.type)) return [`Filament ${f.filament + 1} (${f.type}) → T${h.head + 1} holds ${h.type}.`];
+    return [];
+  });
+}
+
 export const LEGACY_HOST_KEYS = ['host_type', 'print_host', 'printhost_apikey', 'printhost_port', 'printhost_user', 'printhost_password', 'printhost_authorization_type', 'flashforge_serial_number', 'print_host_webui'];
 export async function migrateLegacyHost(printer: string, name: string, config: Record<string, unknown>): Promise<string | null> {
   const legacy = Object.fromEntries(LEGACY_HOST_KEYS.flatMap((k) => (config[k] == null || config[k] === '' ? [] : [[k, String([config[k]].flat()[0])]])));

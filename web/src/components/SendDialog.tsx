@@ -22,7 +22,7 @@ import { lineRead, loadedLine, tuningFor } from '../catalog/read';
 import { ConnectionEditor } from '../printers/ConnectionEditor';
 import { materialNote, slotOf } from '../printers/slots';
 import { setupOf } from '../printers/device-slots';
-import { connectionOf, connectionOutput, KIND_LABEL, presenceStatus, readSendPlan, readTrays, type SendPlanSlot, type Tray } from '../printers/connections';
+import { connectionOf, connectionOutput, KIND_LABEL, presenceStatus, readSendPlan, readTrays, readU1SendPlan, u1HeadWarnings, type SendPlanSlot, type Tray, type U1SendPlan } from '../printers/connections';
 import { printerCapabilities } from '../printers/capabilities';
 import { noticeSend, openDevice, sendOutcome } from '../printers/sendOutcome';
 import '../printers/printers.css';
@@ -92,8 +92,14 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   const fits = connectionOutput(kind) === output;
   const machineConfig = useStore((s) => effectiveConfig(s, 'machine'));
   const record = useStore((s) => setupOf(s, printer));
-  const capabilities = printerCapabilities(useStore((s) => printerModel(s, printer)) || connection.model || '');
+  const model = useStore((s) => printerModel(s, printer)) || connection.model || '';
+  const capabilities = printerCapabilities(model);
   const elegoo = kind === 'elegoolink';
+  const snapmakerU1 = kind === 'moonraker' && /\bSnapmaker U1\b/i.test(model);
+  const [u1Plan, setU1Plan] = useState<U1SendPlan | null>(null);
+  const [u1Error, setU1Error] = useState('');
+  const [headMap, setHeadMap] = useState<Record<number, number>>({});
+  const [u1Refresh, refreshU1] = useReducer((x: number) => x + 1, 0);
   const [leveling, setLeveling] = useState(kind !== 'elegoolink');
   const [flowCali, setFlowCali] = useState(false);
   const [vibration, setVibration] = useState(true);
@@ -128,6 +134,14 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     readSendPlan(jobId, printer).then((rows) => { if (live) setPlan(rows); }, (e) => { if (live) setPlanError(errorText(e)); });
     return () => { live = false; };
   }, [bambu, jobId, jobReady, printer, trayKey]);
+  useEffect(() => {
+    setU1Plan(null); setU1Error('');
+    if (!snapmakerU1 || !jobId || !jobReady) return;
+    let live = true;
+    readU1SendPlan(jobId, printer).then((p) => { if (live) { setU1Plan(p); setHeadMap(Object.fromEntries(p.map)); } }, (e) => { if (live) setU1Error(errorText(e)); });
+    return () => { live = false; };
+  }, [snapmakerU1, jobId, jobReady, printer, u1Refresh]);
+  const u1Warnings = u1Plan ? u1HeadWarnings(u1Plan, headMap) : [];
   const trayOf = (row: SendPlanSlot | undefined) => row?.tray ? trays?.find((t) => slotOf(t) === row.tray) : undefined;
   const shown = useMemo(() => (plan ?? []).map((row) => trayOf(row)?.id ?? -1), [plan, trays]); // eslint-disable-line react-hooks/exhaustive-deps
   const where = (row: SendPlanSlot) => { const t = trayOf(row); return t && trays ? trayCode(t, trays) : row.tray ?? ''; };
@@ -162,9 +176,12 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
   const send = async (start: boolean) => {
     if (!jobId) return;
     if (start && warnings.length && !await confirmDialog('Check printer setup', warnings.join('\n'), ['Print anyway', 'Cancel'])) return;
+    if (start && u1Warnings.length && !await confirmDialog('Check toolheads', u1Warnings.join('\n'), ['Print anyway', 'Cancel'])) return;
     if (start && mismatched.length && !await confirmDialog('Print from these trays?', mismatched.map((row) =>
       `Filament ${row.filament} (${where(row)}): the printer reports ${row.reported!.type} there; this print expects ${row.expected.type || 'another material'}.`).join('\n'), ['Print anyway', 'Cancel'])) return;
-    const options = elegoo ? { bed_leveling: leveling, timelapse } : !bambu ? {} : { bed_leveling: leveling, flow_cali: flowCali, vibration_cali: vibration, timelapse: capabilities.timelapse && timelapse,
+    const options = elegoo ? { bed_leveling: leveling, timelapse }
+      : snapmakerU1 ? { bed_leveling: leveling, flow_cali: flowCali, timelapse, ...(u1Plan ? { head_map: u1Plan.filaments.filter((f) => f.used && headMap[f.filament] != null).map((f) => [f.filament, headMap[f.filament]]) } : {}) }
+      : !bambu ? {} : { bed_leveling: leveling, flow_cali: flowCali, vibration_cali: vibration, timelapse: capabilities.timelapse && timelapse,
       ...(start && mismatched.length ? { override: mismatched.map((row) => row.slot) } : {}) };
     await printerSend.submit(printer, jobId, { start, filename: exportFilename(), ...options });
   };
@@ -187,7 +204,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     : !nozzleMap ? { error: true, text: "This slice doesn't say which nozzle each filament uses. Slice again." }
     : unmappedNozzle?.length ? { error: true, text: `Filament ${unmappedNozzle.join(', ')} ${unmappedNozzle.length > 1 ? "aren't" : "isn't"} assigned to a nozzle in this slice. Slice again.` } : null;
   const needsNozzleMap = !!nozzleNote;
-  const needsMap = needsNozzleMap || bambu && (!plan || unmapped.length > 0);
+  const needsMap = needsNozzleMap || bambu && (!plan || unmapped.length > 0) || snapmakerU1 && fits && !u1Plan;
   const file = <p className="send-file" title={exportFilename()}><span>{exportFilename()}</span><span>Plate {plateIndex}</span></p>;
 
   if (outcome && (busy || sendState.value === 'sent' || mine?.state === 'failed' || mine?.state === 'cancelled')) {
@@ -234,6 +251,29 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
         <label className="modal-check"><Check checked={vibration} disabled={busy} onCheckedChange={setVibration} />Vibration calibration</label>
         {capabilities.timelapse && <label className="modal-check"><Check checked={timelapse} disabled={busy} onCheckedChange={setTimelapse} />Timelapse</label>}
       </div>}
+      {snapmakerU1 && fits && <div className="send-options" role="group" aria-label="Print options">
+        <label className="modal-check"><Check checked={leveling} disabled={busy} onCheckedChange={setLeveling} />Bed leveling</label>
+        <label className="modal-check"><Check checked={flowCali} disabled={busy} onCheckedChange={setFlowCali} />Flow calibration</label>
+        <label className="modal-check"><Check checked={timelapse} disabled={busy} onCheckedChange={setTimelapse} />Timelapse</label>
+      </div>}
+      {snapmakerU1 && fits && (
+        <section className="send-section" aria-label="Toolheads"><div className="send-section-head"><h3>Toolheads</h3>
+          {u1Plan && <button type="button" className="link" disabled={busy} onClick={() => setHeadMap(Object.fromEntries(u1Plan.map))}>Auto</button>}
+          {(u1Plan || u1Error) && <button type="button" className="link" disabled={busy} onClick={refreshU1}>Refresh</button>}</div>
+          {u1Plan ? <ul className="send-filaments">{u1Plan.filaments.filter((f) => f.used).map((f) => {
+            const own = filaments[f.filament], colour = own?.color || f.color || '';
+            return <li key={f.filament}><SlotChip n={f.filament + 1} colour={colour} /><span className="send-filament-name" title={own?.name}>{own?.name || f.type}</span>
+              <span className="send-arrow" aria-hidden>→</span>
+              <Dropdown className="combo" aria-label={`Toolhead for filament ${f.filament + 1}`} disabled={busy} value={String(headMap[f.filament] ?? '')}
+                onValueChange={(v) => setHeadMap({ ...headMap, [f.filament]: Number(v) })}
+                options={u1Plan.heads.map((h) => ({ value: String(h.head), short: `T${h.head + 1}`,
+                  label: <>{h.loaded && h.color && <span className="ams-swatch" style={{ background: h.color }} aria-hidden />} T{h.head + 1}{SEP}{h.loaded ? [h.type, h.sub_type].filter(Boolean).join(' ') || 'Unknown filament' : 'Empty'}</> }))} />
+              {(() => { const h = u1Plan.heads[headMap[f.filament]]; return h?.loaded && h.color ? <span className="ams-swatch" style={{ background: h.color }} aria-hidden /> : null; })()}</li>;
+          })}</ul> : u1Error ? <p className="warning-text">{`Oops! Couldn't read the toolheads: ${u1Error}`}</p>
+            : <ul className="send-filaments" role="status" aria-busy="true" aria-label="Checking the toolheads…">{listed.map(({ f, i }) => <li key={i}><SlotChip n={i + 1} colour={f.color} /><span className="send-filament-name">{f.name || f.type}</span><Skeleton width={96} height={12}/></li>)}</ul>}
+          {u1Warnings.map((line) => <p key={line} className="warning-text">{line}</p>)}
+        </section>
+      )}
       {elegoo && fits && <div className="send-options" role="group" aria-label="Print options">
         <label className="modal-check"><Check checked={leveling} disabled={busy} onCheckedChange={setLeveling} />Bed leveling</label>
         <label className="modal-check"><Check checked={timelapse} disabled={busy} onCheckedChange={setTimelapse} />Timelapse</label>
