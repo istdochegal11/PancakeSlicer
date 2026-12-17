@@ -269,12 +269,22 @@ func cameraSources(ctx context.Context, p *PrinterConfig) ([]cameraSource, error
 	if err != nil {
 		return nil, err
 	}
+	web := base
+	if p.Kind == "moonraker" {
+		if u, err := url.Parse(p.WebUI); p.WebUI != "" && err == nil {
+			web = u
+		} else if base.Port() == "7125" {
+			origin := *base
+			origin.Host = strings.TrimSuffix(base.Host, ":7125")
+			web = &origin
+		}
+	}
 	addHTTP := func(name, typed string) {
 		u, err := url.Parse(typed)
 		if err != nil || typed == "" {
 			return
 		}
-		u = base.ResolveReference(u)
+		u = web.ResolveReference(u)
 		if u.Scheme != "http" && u.Scheme != "https" || u.User != nil || u.Fragment != "" {
 			return
 		}
@@ -300,7 +310,7 @@ func cameraSources(ctx context.Context, p *PrinterConfig) ([]cameraSource, error
 			return nil, err
 		}
 		for _, cam := range response.Result.Webcams {
-			if cam.Enabled {
+			if cam.Enabled && !strings.EqualFold(cam.Service, "iframe") {
 				stream := cam.Stream
 				if strings.Contains(strings.ToLower(cam.Service), "webrtc") || strings.Contains(stream, "webrtc") {
 					stream = cam.Snapshot
