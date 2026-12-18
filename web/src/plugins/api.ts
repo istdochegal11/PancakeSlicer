@@ -82,7 +82,7 @@ export const cancelProgress = (id: string) => send('POST', `/progress/${seg(id)}
 export const reportContext = (context: { printer: string; process: string; plate: number; project: ProjectInfo; rev: number }) => send('POST', '/context', context);
 export const lifecycleEvent = (event: Lifecycle, ctx: LifecycleContext) => send('POST', '/event', { event, ctx });
 export const exportReply = (id: string, reply: { job: string } | { error: string }) => send('POST', `/project-export/${seg(id)}`, reply);
-export const readFile = (id: string) => request(`/files/${seg(id)}`, { credentials: 'same-origin' }).then((r) => r.blob());
+export const readFile = (id: string, plugin = '') => request(`/files/${seg(id)}${plugin ? `?plugin=${encodeURIComponent(plugin)}` : ''}`, { credentials: 'same-origin' }).then((r) => r.blob());
 export const runScript = (plugin: string, name: string) => send<ScriptResult>('POST', '/scripts/run', { plugin, capability: name });
 export const cancelScript = (plugin: string, name: string) => send('POST', '/scripts/cancel', { plugin, capability: name });
 export const rescan = () => send('POST', '/rescan');

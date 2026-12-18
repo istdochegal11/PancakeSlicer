@@ -3,7 +3,7 @@ import { DEMO } from '../demo/config';
 import { subscribeAccess } from '../api/access';
 import { getState, setState, toast } from '../state/store';
 import * as api from './api';
-import { deliver, dropFrame, type FrameHandler } from './bridge';
+import { deliver, dropFrame, reply, type FrameHandler } from './bridge';
 import type { FileOffer, Lifecycle, LifecycleContext, MessageBox, Overview, PluginEvent, Progress, Surface } from './api';
 
 export interface LogLine { at: number; level: string; plugin: string; text: string }
@@ -70,18 +70,23 @@ export function pluginEvent(event: Lifecycle, ctx: LifecycleContext = {}) {
 
 const fileKind = (k: unknown): FileOffer['kind'] => k === 'model' || k === 'gcode' ? k : 'other';
 async function fetchOffer(o: FileOffer) {
-  try { return await api.readFile(o.id); } catch (e) { failed(o.plugin)(e); return null; }
+  try { return await api.readFile(o.id, o.plugin); } catch (e) { failed(o.plugin)(e); return null; }
+}
+function saveBlob(blob: Blob, name: string) {
+  const href = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = href; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 60000);
+}
+async function importBlob(blob: Blob, name: string) {
+  await (await import('../actions')).importFiles([new File([blob], name, { type: blob.type })]);
 }
 export async function downloadOffer(o: FileOffer) {
   const blob = await fetchOffer(o);
-  if (!blob) return;
-  const href = URL.createObjectURL(blob), a = document.createElement('a');
-  a.href = href; a.download = o.name; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(href), 60000);
+  if (blob) saveBlob(blob, o.name);
 }
 export async function addOffer(o: FileOffer) {
   const blob = await fetchOffer(o);
-  if (blob) await (await import('../actions')).importFiles([new File([blob], o.name, { type: blob.type })]);
+  if (blob) await importBlob(blob, o.name);
 }
 export async function runPluginScript(plugin: string, name: string) {
   try {
@@ -136,9 +141,21 @@ function sendInOrder(key: string, send: () => Promise<unknown>, onError: (e: unk
   void run.then(() => { if (outbox.get(key) === run) outbox.delete(key); });
 }
 
+function fileRequest(plugin: string, key: string, kind: string, data: unknown, id: unknown) {
+  const req = (data ?? {}) as { id?: unknown; name?: unknown };
+  const file = String(req.id ?? ''), name = String(req.name || 'file');
+  const done = (task: Promise<unknown>) => void task.then((result) => reply(key, id, { result }), (e: unknown) => reply(key, id, { error: e instanceof Error ? e.message : String(e) }));
+  if (!file) return reply(key, id, { error: 'missing file id' });
+  const blob = api.readFile(file, plugin);
+  if (kind === 'fetchFile') return done(blob.then((b) => b.arrayBuffer()));
+  if (kind === 'downloadFile') return done(blob.then((b) => { saveBlob(b, name); return true; }));
+  return done(blob.then((b) => importBlob(b, name)).then(() => true));
+}
+
 export function frameHandler(plugin: string, target: { page: string } | { surface: string }): FrameHandler {
-  return (kind, data) => {
+  return (kind, data, id) => {
     if (kind === '__open_url') return offerUrl(data, plugin);
+    if (kind === 'fetchFile' || kind === 'downloadFile' || kind === 'importFile') return fileRequest(plugin, 'page' in target ? `page:${target.page}` : `surface:${target.surface}`, kind, data, id);
     if (kind === '__error') { console.warn(`[plugin ${plugin}]`, data); return addLog('error', plugin, String(data)); }
     if ('page' in target) { if (kind === 'message') sendInOrder(`page:${target.page}`, () => api.pageMessage(target.page, data), failed(plugin)); return; }
     if (kind === 'message' || kind === 'submit' || kind === 'close') sendInOrder(`surface:${target.surface}`, () => api.surfaceEvent(target.surface, kind, data), failed(plugin));

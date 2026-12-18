@@ -77,7 +77,7 @@ func (h *pluginHost) underData(path string) (string, error) {
 	return real, nil
 }
 
-func (h *pluginHost) offerFile(plugin, path, name string) (map[string]string, error) {
+func (h *pluginHost) offerFile(plugin, path, name string, silent bool) (map[string]string, error) {
 	real, err := h.underData(path)
 	if err != nil {
 		return nil, err
@@ -100,8 +100,7 @@ func (h *pluginHost) offerFile(plugin, path, name string) (map[string]string, er
 	}
 	x := h.extras()
 	x.mu.Lock()
-	x.seq++
-	offer := &pluginFileOffer{ID: fmt.Sprintf("f%d", x.seq), Plugin: plugin, Name: name, Size: st.Size(), Kind: kind, path: real, at: time.Now()}
+	offer := &pluginFileOffer{ID: newID("offer"), Plugin: plugin, Name: name, Size: st.Size(), Kind: kind, path: real, at: time.Now()}
 	x.offers[offer.ID] = offer
 	for id, o := range x.offers {
 		if time.Since(o.at) > 24*time.Hour {
@@ -109,7 +108,9 @@ func (h *pluginHost) offerFile(plugin, path, name string) (map[string]string, er
 		}
 	}
 	x.mu.Unlock()
-	h.broadcast(map[string]any{"kind": "file_offer", "id": offer.ID, "plugin": plugin, "name": name, "size": st.Size(), "file_kind": kind, "type": kind})
+	if !silent {
+		h.broadcast(map[string]any{"kind": "file_offer", "id": offer.ID, "plugin": plugin, "name": name, "size": st.Size(), "file_kind": kind, "type": kind})
+	}
 	return map[string]string{"id": offer.ID}, nil
 }
 
@@ -215,6 +216,9 @@ func (s *Server) pluginFileDownload(w http.ResponseWriter, r *http.Request) {
 	x.mu.Lock()
 	offer := x.offers[r.PathValue("id")]
 	x.mu.Unlock()
+	if owner := r.URL.Query().Get("plugin"); offer != nil && owner != "" && owner != offer.Plugin {
+		offer = nil
+	}
 	if offer == nil {
 		fail(w, 404, "unknown_api_endpoint")
 		return
@@ -311,11 +315,12 @@ func (h *pluginHost) handleExtraRequest(method string, params json.RawMessage) (
 			Path   string `json:"path"`
 			Name   string `json:"name"`
 			Plugin string `json:"plugin"`
+			Silent bool   `json:"silent"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, true, err
 		}
-		out, err := h.offerFile(p.Plugin, p.Path, p.Name)
+		out, err := h.offerFile(p.Plugin, p.Path, p.Name, p.Silent)
 		return out, true, err
 	}
 	return nil, false, nil

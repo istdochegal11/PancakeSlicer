@@ -21,6 +21,11 @@
     postMessage: function (data) { send('message', data); },
     onMessage: function (callback) { if (typeof callback === 'function') handlers.push(callback); }
   };
+  if (surface !== 'config') {
+    api.fetchFile = function (id) { return ask('fetchFile', { id: String(id) }); };
+    api.downloadFile = function (id, name) { return ask('downloadFile', { id: String(id), name: String(name || '') }); };
+    api.importFile = function (id, name) { return ask('importFile', { id: String(id), name: String(name || '') }); };
+  }
   if (surface === 'window' || surface === 'dock') {
     api.submit = function (data) { send('submit', data); };
     api.close = function () { send('close', null); };
