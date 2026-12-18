@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -141,6 +142,12 @@ func (h *pluginHost) runOnce() error {
 	cmd := exec.CommandContext(context.Background(), h.python, "-I", "-m", "pancake_pluginhost")
 	cmd.Dir = h.dataDir
 	cmd.Env = append(pluginEnv(os.Environ()), "ORCA_PLUGINHOST_DATA="+h.dataDir, "ORCA_PLUGINHOST_CATALOG="+h.catalog, "ORCA_PLUGINHOST_PROFILES="+filepath.Join(h.s.cfg.Resources, "profiles"), "PYTHONUNBUFFERED=1", "PYTHONDONTWRITEBYTECODE=1")
+	if exe, err := os.Executable(); err == nil {
+		cmd.Env = append(cmd.Env, "ORCA_PLUGINHOST_SERVER_BIN="+exe)
+	}
+	if u := internalURL(h.s.cfg.Listen); u != "" {
+		cmd.Env = append(cmd.Env, "ORCA_PLUGINHOST_SERVER_URL="+u)
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -206,12 +213,26 @@ func (h *pluginHost) runOnce() error {
 	return waitErr
 }
 
+func internalURL(listen string) string {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil || port == "" {
+		return ""
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+		if ip != nil && ip.To4() == nil {
+			host = "::1"
+		}
+	}
+	return "http://" + net.JoinHostPort(host, port)
+}
+
 func pluginEnv(env []string) []string {
 	var out []string
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		switch {
-		case name == "PATH", name == "TZ", name == "LANG", name == "TMPDIR", name == "SSL_CERT_FILE", name == "SSL_CERT_DIR",
+		case name == "PATH", name == "HOME", name == "TZ", name == "LANG", name == "TMPDIR", name == "SSL_CERT_FILE", name == "SSL_CERT_DIR",
 			strings.HasPrefix(name, "LC_"), strings.HasPrefix(name, "ORCA_PLUGINHOST_"):
 			out = append(out, kv)
 		}
