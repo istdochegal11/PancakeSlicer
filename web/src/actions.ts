@@ -158,8 +158,8 @@ export async function importFiles(files: FileList | File[], opts: { sourceUrl?: 
   const project = !!getState().project;
   for (const f of list) void Promise.all([import('./api/blobs'), import('./persist/session')])
     .then(([{ blobDigest }, { assignBlobKey }]) => blobDigest(f).then((sum) => assignBlobKey(f, `sha256-${sum}`))).catch(() => {});
-  const step = /\.(step|stp|drc)$/i;
-  list = list.filter((f) => /\.(stl|obj|3mf)$/i.test(f.name) || step.test(f.name) ||
+  const step = /\.(step|stp)$/i;
+  list = list.filter((f) => /\.(stl|obj|3mf|drc)$/i.test(f.name) || step.test(f.name) ||
     (toast('isnt_supported_3d_model', { name: f.name, value: ', STEP' }), false));
   const task = importing.begin('loading');
   const added: PlateObject[] = [];
@@ -564,7 +564,9 @@ export function cancelSlice() {
   setState({ job: { state: 'canceled', pct: 0, stage: '' } });
 }
 
-export function exportFilename(s = getState()): string {
+const stamp = (d: Date) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${[d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join('')}`;
+
+export function exportFilename(s = getState(), kind: 'gcode' | 'gcode.3mf' = outputKind(s)): string {
   const base = s.job.calib ?? (s.projectName ?? s.project?.name ?? s.objects[0]?.name)?.replace(/\.(stl|obj|3mf|drc)$/i, '') ?? 'plate';
   const record = s.job.status?.record as { text_summary?: Record<string, string>; statistics?: Record<string, unknown> } | undefined;
   const time = Number(record?.text_summary?.estimated_time_s);
@@ -574,6 +576,7 @@ export function exportFilename(s = getState()): string {
   const vars: Config = {
     ...effectiveConfig(s, 'machine'), ...effectiveConfig(s, 'filament'), ...effectiveConfig(s, 'process'),
     input_filename_base: base, initial_tool: firstTool, initial_extruder: firstTool, initial_no_support_extruder: firstTool,
+    plate_name: s.projectPlates.find((p) => p.index === s.plateIndex)?.name ?? '', plate_number: String(s.plateIndex).padStart(2, '0'), timestamp: stamp(new Date()),
     ...(Number.isFinite(time) ? { print_time: shortTime(time), normal_print_time: shortTime(time) } : {}),
     ...(Number.isFinite(weight) ? { total_weight: weight, extruded_weight_total: weight } : {}),
     ...(Number.isFinite(usedMm) ? { used_filament: usedMm / 1000 } : {}),
@@ -581,7 +584,7 @@ export function exportFilename(s = getState()): string {
   };
   const name = expandFilename(String(vars.filename_format ?? ''), vars);
   const stem = !name ? base : name.replace(/\.gcode$/i, '').replace(/[<>:/\\|?*"]/g, '_');
-  return `${stem}.${outputKind(s)}`;
+  return `${stem}.${kind}`;
 }
 
 export function canExport(s = getState()): boolean {
@@ -609,14 +612,15 @@ function exportBlocked(s: State) {
   return s.job.state === 'done' ? toast('export_stale_slice') : toast('export_not_sliced');
 }
 
-export async function download() {
+export async function download(format?: 'gcode') {
   if (DEMO) return void toast('demo_no_engine');
   const s = getState();
   if (!s.api || !canExport(s) || !s.job.id) return void (s.api && exportBlocked(s));
+  const fmt = format === 'gcode' ? 'gcode' : undefined;
   const task = output.begin('exporting');
   let href: string;
   try {
-    const r = await fetch(s.api.exportUrl(s.job.id), { signal: task.signal });
+    const r = await fetch(s.api.exportUrl(s.job.id, fmt), { signal: task.signal });
     if (!r.ok) throw await responseError(r);
     href = URL.createObjectURL(await r.blob());
   } catch (e) {
@@ -633,7 +637,7 @@ export async function download() {
   }
   const a = document.createElement('a');
   a.href = href;
-  a.download = exportFilename();
+  a.download = exportFilename(s, fmt ?? outputKind(s));
   setState((st) => ({ job: { ...st.job, exported: a.download } }));
   document.body.appendChild(a);
   a.click();

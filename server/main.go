@@ -126,7 +126,7 @@ func parseConfig(flags *flag.FlagSet, args []string) Config {
 	proxies := flags.String("trusted-proxies", env("ORCA_WEB_TRUSTED_PROXIES", ""), "comma-separated trusted proxy CIDRs (ORCA_WEB_TRUSTED_PROXIES)")
 	flags.BoolVar(&c.Plugins, "plugins", envBool("ORCA_WEB_PLUGINS"), "run OrcaSlicer 2.5 Python plugins in a supervised child process; plugins are arbitrary code with this service's rights (ORCA_WEB_PLUGINS)")
 	flags.StringVar(&c.Python, "python", env("ORCA_WEB_PYTHON", "/opt/python/bin/python3"), "Python 3.12 interpreter for plugins (ORCA_WEB_PYTHON)")
-	allowedHosts := flags.String("allowed-hosts", env("ORCA_WEB_ALLOWED_HOSTS", ""), "comma-separated host names accepted in Host headers without a token (ORCA_WEB_ALLOWED_HOSTS)")
+	allowedHosts := flags.String("allowed-hosts", env("ORCA_WEB_ALLOWED_HOSTS", ""), "comma-separated host names accepted in Host and Origin headers (ORCA_WEB_ALLOWED_HOSTS)")
 	if err := flags.Parse(args); err != nil {
 		log.Fatal(err)
 	}

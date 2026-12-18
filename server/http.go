@@ -161,6 +161,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	mux.HandleFunc("POST /api/printer-connections/{printer}/legacy", s.importLegacyConnection)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/ams", s.amsConnection)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/tray", s.setTray)
+	mux.HandleFunc("POST /api/printer-connections/{printer}/unload", s.unloadFilament)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/control", s.controlConnection)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/files", s.sendFile)
 	mux.HandleFunc("POST /api/printer-connections/{printer}/device", s.deviceControl)
@@ -388,7 +389,15 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request) {
 		}
 		path, name = j.PiecePath(side), outputBase(j.Request)+"."+side+".stl"
 	}
-	if r.URL.Query().Get("export") == "1" && j.Request.MeshOp == "" && j.Request.Cut == "" {
+	if format := r.URL.Query().Get("format"); format != "" {
+		if format == "gcode" && (j.Request.Output == "gcode" || j.Request.Output == "gcode.3mf") && j.Request.MeshOp == "" && j.Request.Cut == "" {
+			path, name = j.OutputPath("gcode"), j.DownloadNameFor("gcode")
+		} else if format != j.Request.Output {
+			fail(w, 400, "output_must_gcode_gcode")
+			return
+		}
+	}
+	if r.URL.Query().Get("export") == "1" && j.Request.MeshOp == "" && j.Request.Cut == "" && path == j.OutputPath(j.Request.Output) {
 		processed, cleanup, err := s.postProcess(r.Context(), j, "File", name)
 		var pipeline *pluginPipelineError
 		switch {

@@ -340,6 +340,25 @@ func mcpText(v any) mcpCallResult {
 	return mcpCallResult{Content: []mcpContent{{Type: "text", Text: text}}}
 }
 
+func deviceValue(v any) (int, bool) {
+	switch x := v.(type) {
+	case float64:
+		return int(x), x == float64(int(x))
+	case bool:
+		return map[bool]int{true: 1}[x], true
+	case string:
+		switch strings.ToLower(strings.TrimSpace(x)) {
+		case "on", "true":
+			return 1, true
+		case "off", "false":
+			return 0, true
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(x))
+		return n, err == nil
+	}
+	return 0, false
+}
+
 func mcpErr(msg string) mcpCallResult {
 	return mcpCallResult{Content: []mcpContent{{Type: "text", Text: msg}}, IsError: true}
 }
