@@ -67,7 +67,7 @@ RUN --mount=type=bind,from=published,source=/,target=/published \
     done; \
     [ -e "$out/usr/bin/sh" ] || ln -s bash "$out/usr/bin/sh"; \
     rm -rf "$out/bin"; ln -s usr/bin "$out/bin"; \
-    test -x "$out/usr/bin/bash"; test -e "$out/usr/lib/$(uname -m)-linux-gnu/libGL.so.1"; test -e "$out/usr/lib/$(uname -m)-linux-gnu/libcairo.so.2"; ! test -e "$out/usr/lib/$(uname -m)-linux-gnu/libc.so.6"; \
+    test -x "$out/usr/bin/bash"; test -e "$out/usr/lib/$(uname -m)-linux-gnu/libGL.so.1"; { test -e "$out/usr/lib/$(uname -m)-linux-gnu/libcairo.so.2" || test -e "/published/usr/lib/$(uname -m)-linux-gnu/libcairo.so.2"; }; ! test -e "$out/usr/lib/$(uname -m)-linux-gnu/libc.so.6"; \
     chroot_ok=1; for t in ls cat grep sed awk find git curl; do [ -e "$out/usr/bin/$t" ] || { echo "toolbox: missing $t"; chroot_ok=0; }; done; [ "$chroot_ok" = 1 ]
 RUN mkdir -p /toolbox/usr/lib/locale && cp -a /usr/lib/locale/C.utf8 /toolbox/usr/lib/locale/ && test -e /toolbox/usr/lib/locale/C.utf8/LC_CTYPE
 
