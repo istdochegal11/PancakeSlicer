@@ -27,9 +27,9 @@ onMounted(toBottom);
   <div ref="scroller" class="scroller" @scroll.passive="onScroll">
     <div class="list">
       <div v-if="store.loadingChat && !store.items.length" class="loading"><Spinner /></div>
-      <template v-for="item in store.items" :key="item.id">
+      <template v-for="(item, i) in store.items" :key="item.id">
         <UserMessage v-if="item.role === 'user'" :item="item" />
-        <AssistantMessage v-else-if="item.role === 'assistant'" :item="item" :chat="store.current" />
+        <AssistantMessage v-else-if="item.role === 'assistant'" :item="item" :chat="store.current" :last="i === store.items.length - 1" />
         <SystemNotice v-else :item="item" />
       </template>
       <div v-if="busy" class="working"><Spinner />Claude arbeitet…</div>

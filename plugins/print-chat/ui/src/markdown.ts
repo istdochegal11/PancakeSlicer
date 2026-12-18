@@ -3,7 +3,19 @@ import type { Token } from 'markdown-it';
 
 export type Segment =
   | { kind: 'html'; key: string; html: string }
-  | { kind: 'embed'; key: string; path: string; alt: string; link: boolean };
+  | { kind: 'embed'; key: string; path: string; alt: string; link: boolean }
+  | { kind: 'buttons'; key: string; buttons: PromptButton[] };
+
+export type PromptButton = { label: string; prompt: string };
+
+function parseButtons(body: string): PromptButton[] {
+  return body.split('\n').map((line) => {
+    const i = line.indexOf('|');
+    const label = (i < 0 ? line : line.slice(0, i)).trim();
+    const prompt = (i < 0 ? line : line.slice(i + 1)).trim();
+    return { label, prompt: prompt || label };
+  }).filter((b) => b.label);
+}
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: false, typographer: false });
 
@@ -73,6 +85,14 @@ export function segment(text: string): Segment[] {
   };
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
+    if (t.type === 'fence' && t.level === 0 && t.info.trim().toLowerCase() === 'buttons') {
+      const buttons = parseButtons(t.content);
+      if (buttons.length) {
+        flush();
+        out.push({ kind: 'buttons', key: `b${i}`, buttons });
+        continue;
+      }
+    }
     const inline = tokens[i + 1];
     if (t.type === 'paragraph_open' && t.level === 0 && inline?.type === 'inline' && tokens[i + 2]?.type === 'paragraph_close') {
       const children = inline.children ?? [];

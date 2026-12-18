@@ -5,8 +5,9 @@ import { resolveFile } from '../files';
 import { segment } from '../markdown';
 import { toast } from '../store';
 import Embed from './Embed.vue';
+import PromptButtons from './PromptButtons.vue';
 
-const props = defineProps<{ text: string; chat: string; refs: Record<string, string> }>();
+const props = defineProps<{ text: string; chat: string; refs: Record<string, string>; active?: boolean }>();
 const segments = computed(() => segment(props.text));
 const snapFor = (p: string) => props.refs[p] ?? props.refs[`./${p}`];
 
@@ -29,6 +30,7 @@ async function click(e: MouseEvent) {
   <div class="mdblock" @click="click">
     <template v-for="s in segments" :key="s.key">
       <div v-if="s.kind === 'html'" class="md" v-html="s.html" />
+      <PromptButtons v-else-if="s.kind === 'buttons'" :buttons="s.buttons" :chat="chat" :active="!!active" />
       <Embed v-else :chat="chat" :path="s.path" :snap="snapFor(s.path)" :alt="s.alt" :card="s.link" />
     </template>
   </div>

@@ -5,7 +5,7 @@ import MarkdownBlock from './MarkdownBlock.vue';
 import ThinkingBlock from './ThinkingBlock.vue';
 import ToolChip from './ToolChip.vue';
 
-const props = defineProps<{ item: AssistantItem; chat: string }>();
+const props = defineProps<{ item: AssistantItem; chat: string; last?: boolean }>();
 
 type Group = { kind: 'text'; key: string; text: string } | { kind: 'thinking'; key: string; text: string } | { kind: 'tools'; key: string; tools: ToolPart[] };
 
@@ -25,7 +25,7 @@ const groups = computed<Group[]>(() => {
 <template>
   <div class="assistant">
     <template v-for="g in groups" :key="g.key">
-      <MarkdownBlock v-if="g.kind === 'text'" :text="g.text" :chat="chat" :refs="item.refs" />
+      <MarkdownBlock v-if="g.kind === 'text'" :text="g.text" :chat="chat" :refs="item.refs" :active="last" />
       <ThinkingBlock v-else-if="g.kind === 'thinking'" :text="g.text" />
       <div v-else class="tools">
         <ToolChip v-for="t in g.tools" :key="t.id" :part="t" :chat="chat" />
