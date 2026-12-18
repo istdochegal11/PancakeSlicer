@@ -114,6 +114,13 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 			return err
 		}
 		id, err := pickName("printer", spec.Printer.Name, lib.Printers, false)
+		if id == "" && err == nil && s.sends != nil {
+			if conn := s.connectionFor(spec.Printer.Name); conn != nil && conn.Printer != "" {
+				if p := lib.Printers[conn.Printer]; p != nil && p.Live() {
+					id = conn.Printer
+				}
+			}
+		}
 		if id == "" && err == nil && s.inlineVariant(spec.Printer) == "" {
 			id, err = pickName("printer", spec.Printer.Name, lib.Printers, true)
 		}
@@ -241,6 +248,14 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 	input := *in
 	input.UsedSlots = nil
 	var err error
+	if targetExtruder == 0 && spec.Library != nil && len(spec.Plate) == 0 && len(spec.Files) == 1 &&
+		!strings.EqualFold(filepath.Ext(spec.Files[0].Name), ".3mf") &&
+		spec.Operation == "" && !spec.Orient && spec.Calib == "" &&
+		len(in.UsedSlots) == 1 && in.UsedSlots[0] > 1 && in.UsedSlots[0] <= len(input.Filaments) {
+		if p := lib.Printers[input.Printer]; p != nil && p.Swap == "toolheads" {
+			targetExtruder = in.UsedSlots[0]
+		}
+	}
 	if targetExtruder > 0 {
 		input.UsedSlots = []int{targetExtruder}
 	} else {
@@ -252,11 +267,7 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 	input.Saving = spec.Output == "3mf" && spec.Operation == ""
 	input.PlateNonplanar = resolve.PlateNonplanar(s.jobPlateSettings(spec))
 	if len(settings) > 0 {
-		input.Project.Process = maps.Clone(input.Project.Process)
-		if input.Project.Process == nil {
-			input.Project.Process = map[string]json.RawMessage{}
-		}
-		maps.Copy(input.Project.Process, settings)
+		s.applySpecSettings(&input, lib.Printers[input.Printer], settings, targetExtruder)
 	}
 	var resolved *resolve.SliceConfig
 	if len(in.Filaments) == 0 && spec.Output == "3mf" && len(spec.Plate) == 0 && spec.Operation == "" {
@@ -297,6 +308,103 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 	}
 	req.Overrides, err = overrides(string(encoded))
 	return err
+}
+
+func (s *Server) applySpecSettings(input *resolve.Request, printer *resolve.Printer, settings map[string]json.RawMessage, targetExtruder int) {
+	filamentKeys := s.catalog.FilamentSettings()
+	var printerKeys map[string]bool
+	if printer != nil {
+		printerKeys = s.catalog.PrinterSettings(printer.Model)
+	}
+	ensureFilaments := func() {
+		if len(input.Project.Filaments) == len(input.Filaments) {
+			cloned := make([]map[string]json.RawMessage, len(input.Filaments))
+			for i, m := range input.Project.Filaments {
+				cloned[i] = maps.Clone(m)
+				if cloned[i] == nil {
+					cloned[i] = map[string]json.RawMessage{}
+				}
+			}
+			input.Project.Filaments = cloned
+			return
+		}
+		input.Project.Filaments = make([]map[string]json.RawMessage, len(input.Filaments))
+		for i := range input.Project.Filaments {
+			input.Project.Filaments[i] = map[string]json.RawMessage{}
+		}
+	}
+	filamentsPrepared := false
+	for k, v := range settings {
+		switch {
+		case filamentKeys[k]:
+			if parts, ok := splitSlotSetting(k, v, len(input.Filaments)); ok {
+				if !filamentsPrepared {
+					ensureFilaments()
+					filamentsPrepared = true
+				}
+				for i, part := range parts {
+					input.Project.Filaments[i][k] = part
+				}
+			} else if targetExtruder > 0 && targetExtruder <= len(input.Filaments) {
+				if !filamentsPrepared {
+					ensureFilaments()
+					filamentsPrepared = true
+				}
+				input.Project.Filaments[targetExtruder-1][k] = v
+			} else {
+				if input.Project.Slots == nil {
+					input.Project.Slots = map[string]json.RawMessage{}
+				} else {
+					input.Project.Slots = maps.Clone(input.Project.Slots)
+				}
+				input.Project.Slots[k] = v
+			}
+		case printerKeys[k]:
+			if input.Project.Machine == nil {
+				input.Project.Machine = map[string]json.RawMessage{}
+			} else {
+				input.Project.Machine = maps.Clone(input.Project.Machine)
+			}
+			input.Project.Machine[k] = v
+		default:
+			if input.Project.Process == nil {
+				input.Project.Process = map[string]json.RawMessage{}
+			} else {
+				input.Project.Process = maps.Clone(input.Project.Process)
+			}
+			input.Project.Process[k] = v
+		}
+	}
+}
+
+func splitSlotSetting(key string, raw json.RawMessage, slots int) ([]json.RawMessage, bool) {
+	if slots <= 1 {
+		return nil, false
+	}
+	var list []json.RawMessage
+	if json.Unmarshal(raw, &list) == nil && len(list) == slots {
+		return list, true
+	}
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return nil, false
+	}
+	kind := resolve.OptionKind(key)
+	sep := ","
+	if kind == "strings" {
+		sep = ";"
+	} else if kind == "string" {
+		return nil, false
+	}
+	parts := strings.Split(text, sep)
+	if len(parts) != slots {
+		return nil, false
+	}
+	out := make([]json.RawMessage, slots)
+	for i, p := range parts {
+		out[i], _ = json.Marshal(strings.TrimSpace(p))
+	}
+	return out, true
 }
 
 func bedCenter(raw json.RawMessage) (float64, float64, bool) {

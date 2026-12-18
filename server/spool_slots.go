@@ -576,10 +576,12 @@ func (s *Server) filamentSlotMap(j *Job, key string, lib *resolve.Library, repor
 		for _, pair := range pairs {
 			out[pair[0]] = pick(pair[1])
 		}
-		return out
 	}
 	req := j.Request.Library
 	for _, i := range used {
+		if out[i] != "" {
+			continue
+		}
 		at := i
 		if req != nil && printer != nil && req.Printer == key && i < len(req.Slots) {
 			if k := printer.SlotIndex(req.Slots[i]); k >= 0 {
@@ -657,9 +659,24 @@ func (s *Server) filamentCheck(w http.ResponseWriter, r *http.Request) {
 	if pairs == nil && headReports(slots.Slots) && j.Request.Output == "gcode" {
 		if f, err := os.Open(j.OutputPath("gcode")); err == nil {
 			if st, err := f.Stat(); err == nil {
+				liveNozzles := map[int]float64{}
+				if st, ok := s.sends.hub.current(key); ok && st.Online {
+					for _, n := range st.Nozzles {
+						if !n.Rack && !n.Abnormal && n.Diameter > 0 {
+							liveNozzles[n.Extruder] = n.Diameter
+						}
+					}
+				}
+				if len(liveNozzles) == 0 {
+					if lp := lib.Printers[key]; lp != nil {
+						for i, n := range lp.Nozzles {
+							liveNozzles[i] = n.Diameter
+						}
+					}
+				}
 				heads := make([]u1Head, len(slots.Slots))
 				for i, r := range slots.Slots {
-					heads[i] = u1Head{Head: i, Loaded: r.Tray.Type != "", Type: r.Tray.Type, Color: r.Tray.Colour}
+					heads[i] = u1Head{Head: i, Loaded: r.Tray.Type != "", Type: r.Tray.Type, Color: r.Tray.Colour, Nozzle: liveNozzles[i]}
 				}
 				filaments := gcodeFilaments(f, st.Size())
 				for _, i := range used {

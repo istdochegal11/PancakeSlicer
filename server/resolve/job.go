@@ -298,6 +298,11 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 		return nil, err
 	}
 	height := in.LayerHeight
+	if !(height > 0) {
+		if h, err := strconv.ParseFloat(FirstConfigText(in.Project.Process["layer_height"]), 64); err == nil && h > 0 {
+			height = h
+		}
+	}
 	if height > hi+1e-9 {
 		return nil, fmt.Errorf("%g mm layers are taller than the %g mm max for %s (%g mm). Pick a smaller layer height!", height, hi, nozzleName(printer, limit), printer.Nozzles[limit].Diameter)
 	}

@@ -223,9 +223,10 @@ func mcpTools() []mcpTool {
 			"printer":        str("Saved printer ID, name, or alias (e.g. 'h2d')."),
 			"include_camera": boo("Include a fresh chamber camera JPEG image (default true)."),
 		}, "job_id", "printer")},
-		{Name: "get_job", Description: "Get status and results for a slice job, optionally waiting up to 55 seconds.", InputSchema: obj(map[string]any{
+		{Name: "get_job", Description: "Get status and results for a slice job, optionally waiting up to 55 seconds or reading specific effective slicer settings.", InputSchema: obj(map[string]any{
 			"job_id":       str("Slice job ID."),
 			"wait_seconds": num("Optional seconds to wait (0..55, default 0)."),
+			"settings":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Optional list of slicer setting keys (e.g. ['layer_height', 'filament_max_volumetric_speed', 'nozzle_temperature']) to return in effective_settings."},
 		}, "job_id")},
 		{Name: "list_jobs", Description: "List recent slice jobs on the server.", InputSchema: obj(map[string]any{})},
 		{Name: "cancel_job", Description: "Cancel a running or queued slice job.", InputSchema: obj(map[string]any{"job_id": str("Slice job ID.")}, "job_id")},
@@ -728,8 +729,9 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 
 	case "get_job":
 		var in struct {
-			JobID       string `json:"job_id"`
-			WaitSeconds *int   `json:"wait_seconds"`
+			JobID       string   `json:"job_id"`
+			WaitSeconds *int     `json:"wait_seconds"`
+			Settings    []string `json:"settings"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || in.JobID == "" {
 			return mcpErr("job_id is required")
@@ -738,8 +740,13 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 		if waitS := clampWait(in.WaitSeconds, 0); waitS > 0 {
 			headers["Prefer"] = "wait=" + strconv.Itoa(waitS)
 		}
+		path := "/api/v1/slices/" + url.PathEscape(in.JobID)
+		if len(in.Settings) > 0 {
+			q := url.Values{"settings": {strings.Join(in.Settings, ",")}}
+			path += "?" + q.Encode()
+		}
 		var view SliceView
-		if _, err := c.do("GET", "/api/v1/slices/"+url.PathEscape(in.JobID), nil, headers, &view); err != nil {
+		if _, err := c.do("GET", path, nil, headers, &view); err != nil {
 			return mcpErr(err.Error())
 		}
 		return mcpText(view)

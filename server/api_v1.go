@@ -136,8 +136,9 @@ func waitPreference(r *http.Request) time.Duration {
 
 type SliceView struct {
 	JobView
-	Links  map[string]string `json:"links"`
-	Result *SliceResult      `json:"result,omitempty"`
+	Links             map[string]string `json:"links"`
+	Result            *SliceResult      `json:"result,omitempty"`
+	EffectiveSettings map[string]string `json:"effective_settings,omitempty"`
 }
 
 func apiBase(r *http.Request) string {
@@ -155,6 +156,27 @@ func sliceView(r *http.Request, j *Job) SliceView {
 	}
 	links := map[string]string{"self": base, "events": v.EventsURL, "gcode": base + "/gcode", "moves": base + "/moves", "inspect": base + "/inspect", "render": base + "/render"}
 	view := SliceView{JobView: v, Links: links, Result: sliceResult(j, v)}
+	if rawKeys := strings.TrimSpace(r.URL.Query().Get("settings")); rawKeys != "" {
+		want := map[string]bool{}
+		for _, k := range strings.Split(rawKeys, ",") {
+			if k = strings.TrimSpace(k); k != "" {
+				want[k] = true
+			}
+		}
+		if len(want) > 0 {
+			found := map[string]string{}
+			pairs := v.Request.Overrides
+			if len(pairs) == 0 && v.Request.Submission != nil {
+				pairs = v.Request.Submission.Overrides
+			}
+			for _, kv := range pairs {
+				if want[kv[0]] {
+					found[kv[0]] = kv[1]
+				}
+			}
+			view.EffectiveSettings = found
+		}
+	}
 	if r.URL.Query().Get("full") != "1" {
 		if !overlayOutput(view.Request.Output) {
 			view.Slice = nil

@@ -75,16 +75,17 @@ func gcodeToolsUsed(file io.ReaderAt, size int64) []int {
 // u1HeadPairs returns the valid filament-to-head pairs to print with: the requested map, or
 // filament n on head n for every tool the G-code uses.
 func u1HeadPairs(headMap [][2]int, used []int) [][2]int {
-	pairs := headMap
-	if len(pairs) == 0 {
-		for _, t := range used {
-			pairs = append(pairs, [2]int{t, t})
-		}
-	}
 	out := [][2]int{}
-	for _, pair := range pairs {
+	mapped := map[int]bool{}
+	for _, pair := range headMap {
 		if pair[0] >= 0 && pair[0] < u1MaxFilaments && pair[1] >= 0 && pair[1] < u1Heads {
 			out = append(out, pair)
+			mapped[pair[0]] = true
+		}
+	}
+	for _, t := range used {
+		if !mapped[t] && t >= 0 && t < u1Heads {
+			out = append(out, [2]int{t, t})
 		}
 	}
 	return out
