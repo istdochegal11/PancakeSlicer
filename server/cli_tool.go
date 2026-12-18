@@ -134,6 +134,9 @@ func cliTool(args []string) error {
 		}
 		images++
 		name := toolImageName(*output, tool.Name, images, part.MimeType)
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			return err
+		}
 		if err := os.WriteFile(name, img, 0o644); err != nil {
 			return err
 		}

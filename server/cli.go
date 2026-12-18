@@ -795,6 +795,9 @@ func (c *client) follow(path string, transfer Transfer) error {
 }
 
 func (c *client) save(path string, body any, name string) error {
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return err
+	}
 	f, err := os.CreateTemp(filepath.Dir(name), ".pancake-output-*")
 	if err != nil {
 		return err
@@ -1086,6 +1089,9 @@ func (c *client) snapshot(path, name string, seconds time.Duration) error {
 		}
 		return &cliError{code, fmt.Sprintf("camera: HTTP %d %s", resp.StatusCode, strings.TrimSpace(string(raw)))}
 	}
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		return err
+	}
 	out, err := os.CreateTemp(filepath.Dir(name), ".pancake-output-*")
 	if err != nil {
 		return err
@@ -1367,6 +1373,9 @@ func cliAPI(args []string) error {
 	method, path := strings.ToUpper(pos[0]), apiCLIPath(pos[1])
 	if *flags.output == "" {
 		_, err = c.do(method, path, body, headers, os.Stdout)
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(*flags.output), 0o755); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(filepath.Dir(*flags.output), ".pancake-output-*")

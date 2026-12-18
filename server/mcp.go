@@ -960,6 +960,9 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 			return mcpErr(err.Error())
 		}
 		if in.OutputPath != "" {
+			if err := os.MkdirAll(filepath.Dir(in.OutputPath), 0o755); err != nil {
+				return mcpErr(err.Error())
+			}
 			if err := os.WriteFile(in.OutputPath, img, 0o644); err != nil {
 				return mcpErr(err.Error())
 			}

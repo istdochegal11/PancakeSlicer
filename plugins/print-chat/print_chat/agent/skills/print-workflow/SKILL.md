@@ -31,5 +31,5 @@ description: Slice, check and send a model to a printer with PancakeSlicer (prof
 - Tell the user in one or two lines: printer, configuration, nozzle/toolhead, material, estimated time, anything risky.
 
 ## 5. Monitor
-- `printer_status` and `camera_snapshot` after the first layers; show the snapshot inline if it is useful.
+- `printer_status` and `camera_snapshot` after the first layers. Without `output_path` the picture is only in the tool result, which the user already sees in the tool row; there is no file to link. To show it in your answer, call `camera_snapshot` with `output_path` set to an absolute path inside the working directory (a new name each time, e.g. `camera/benchy_layer2.jpg`), then embed that file with its relative path: `![Kamera](camera/benchy_layer2.jpg)`. Never embed an image you did not save.
 - Pause/stop with `printer_control` only when the user asks or there is clear damage risk (spaghetti, detached part), and say why.
