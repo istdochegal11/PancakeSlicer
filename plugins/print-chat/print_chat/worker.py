@@ -189,6 +189,32 @@ def short_json(value, limit=INPUT_LIMIT):
     return text if len(text) <= limit else text[:limit] + " …"
 
 
+def prompt(content, session_id):
+    async def gen():
+        yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None, "session_id": session_id or "default"}
+    return gen()
+
+
+def first_text(content):
+    for block in content:
+        if isinstance(block, dict) and block.get("type") == "text":
+            return block.get("text") or ""
+    return ""
+
+
+def message_text(msg):
+    if isinstance(msg.content, str):
+        return msg.content
+    for block in msg.content:
+        if isinstance(block, TextBlock):
+            return block.text
+    return ""
+
+
+def is_echo(msg):
+    return isinstance(msg.content, str) or not any(isinstance(b, ToolResultBlock) for b in msg.content)
+
+
 class Turn:
     def __init__(self, chat, item_id, snap_dir):
         self.chat = chat
@@ -324,6 +350,18 @@ class Turn:
                 p["status"] = "error" if msg.is_error else "done"
         self.dirty = True
 
+    async def switch(self, item_id):
+        self.item["done"] = True
+        for p in self.tools.values():
+            if p["status"] == "running":
+                p["status"] = "done"
+        await self.flush(force=True)
+        await emit({"ev": "segment", "chat": self.chat, "item_id": self.item["id"]})
+        self.item = {"id": item_id, "role": "assistant", "parts": [], "refs": {}, "at": time.time(), "done": False}
+        self.tools = {}
+        self.blocks = {}
+        self.dirty = True
+
     async def flush(self, force=False):
         if self.dirty or force:
             self.dirty = False
@@ -340,6 +378,7 @@ class Session:
         self.stderr = deque(maxlen=40)
         self.turn = None
         self.closed = False
+        self.pending = None
 
     async def close(self, final=False):
         if final:
@@ -367,6 +406,7 @@ class Session:
             resume=op.get("session_id") or None,
             model=op.get("model") or None,
             include_partial_messages=True,
+            extra_args={"replay-user-messages": None},
             max_buffer_size=64 * 1024 * 1024,
             env=op.get("env") or {},
             cli_path=cli_path(),
@@ -390,15 +430,13 @@ class Session:
             self.turn = turn
             ticker = asyncio.create_task(self._tick(turn))
             ok = True
+            dropped = []
             try:
                 await self.ensure(op)
                 content = op.get("content") or [{"type": "text", "text": ""}]
-
-                async def prompt():
-                    yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None, "session_id": turn.session_id or "default"}
-
-                await self.client.query(prompt())
-                async for msg in self.client.receive_response():
+                self.pending = deque([{"text": first_text(content), "item_id": None}])
+                await self.client.query(prompt(content, turn.session_id))
+                async for msg in self.client.receive_messages():
                     if isinstance(msg, StreamEvent):
                         if msg.parent_tool_use_id is None:
                             turn.stream(msg.event)
@@ -406,7 +444,14 @@ class Session:
                         if msg.parent_tool_use_id is None:
                             turn.assistant(msg)
                     elif isinstance(msg, UserMessage):
-                        if msg.parent_tool_use_id is None:
+                        if msg.parent_tool_use_id is not None:
+                            continue
+                        if is_echo(msg):
+                            if self.pending and message_text(msg) == self.pending[0]["text"]:
+                                entry = self.pending.popleft()
+                                if entry["item_id"]:
+                                    await turn.switch(entry["item_id"])
+                        else:
                             turn.user(msg)
                     elif isinstance(msg, SystemMessage):
                         sid = (msg.data or {}).get("session_id")
@@ -414,6 +459,8 @@ class Session:
                             turn.session_id = sid
                     elif isinstance(msg, ResultMessage):
                         turn.result(msg)
+                        if not self.pending or self.pending[0]["item_id"] is None:
+                            break
             except Exception as exc:
                 ok = False
                 detail = "\n".join(list(self.stderr)[-6:])
@@ -427,6 +474,12 @@ class Session:
                 await self.close()
             finally:
                 ticker.cancel()
+                leftover, self.pending = list(self.pending or []), None
+                for entry in leftover:
+                    if entry["item_id"]:
+                        dropped.append(entry["item_id"])
+                        await emit({"ev": "item", "chat": self.chat, "item": {"id": entry["item_id"], "role": "assistant", "parts": [], "refs": {}, "at": time.time(),
+                                                                             "done": True, "error": "Diese Nachricht wurde nicht mehr verarbeitet."}})
                 turn.item["done"] = True
                 for p in turn.tools.values():
                     if p["status"] == "running":
@@ -435,7 +488,7 @@ class Session:
                 self.turn = None
                 self.used = time.monotonic()
             await emit({"ev": "turn.end", "chat": self.chat, "item_id": turn.item["id"], "session_id": turn.session_id, "ok": ok and not turn.item.get("error"),
-                        "auth_required": turn.auth_required})
+                        "auth_required": turn.auth_required, "dropped": dropped})
 
     async def _tick(self, turn):
         try:
@@ -444,6 +497,14 @@ class Session:
                 await turn.flush()
         except asyncio.CancelledError:
             pass
+
+    async def steer(self, op):
+        if not (self.client and self.turn and self.pending is not None):
+            return False
+        content = op.get("content") or [{"type": "text", "text": ""}]
+        self.pending.append({"text": first_text(content), "item_id": op["item_id"]})
+        await self.client.query(prompt(content, self.turn.session_id))
+        return True
 
     async def interrupt(self):
         if self.client and self.turn:
@@ -500,7 +561,9 @@ class Worker:
                 log(f"logout: {exc}")
             await emit({"ev": "auth", "auth": await auth_status()})
         elif kind == "turn":
-            self.spawn(self.session(op["chat"]).run(op))
+            s = self.session(op["chat"])
+            if not (op.get("steer") and await s.steer(op)):
+                self.spawn(s.run(op))
         elif kind == "interrupt":
             s = self.sessions.get(op.get("chat"))
             if s:

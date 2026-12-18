@@ -31,9 +31,10 @@ const busy = computed(() => isBusy());
 const ready = computed(() => store.setup.state === 'ready');
 const uploading = computed(() => uploads.some((u) => u.state === 'queued' || u.state === 'uploading'));
 const doneUploads = computed(() => uploads.filter((u) => u.state === 'done'));
-const canSend = computed(() => ready.value && !busy.value && !uploading.value && (!!text.value.trim() || doneUploads.value.length > 0));
+const canSend = computed(() => ready.value && !uploading.value && (!!text.value.trim() || doneUploads.value.length > 0));
 const placeholder = computed(() => {
   if (!ready.value) return compact.value ? 'Wird vorbereitet …' : 'Werkzeuge werden vorbereitet …';
+  if (busy.value) return compact.value ? 'Claude umlenken …' : 'Nachricht an Claude, wird beim nächsten Schritt berücksichtigt …';
   return compact.value ? 'Nachricht an Claude …' : 'Nachricht an Claude … (Dateien per Drag & Drop oder Einfügen)';
 });
 
@@ -166,7 +167,7 @@ defineExpose({ addFiles });
         <input v-if="touch" ref="camera" type="file" accept="image/*" capture="environment" hidden @change="shoot">
         <textarea ref="area" v-model="text" rows="1" :placeholder="placeholder" aria-label="Nachricht" @keydown="key" @paste="paste" />
         <button v-if="busy" class="stop" title="Stopp" @click="stop"><Icon name="stop" :size="14" />Stopp</button>
-        <button v-else class="primary send" :disabled="!canSend" title="Senden" aria-label="Senden" @click="submit"><Icon name="send" :size="16" /></button>
+        <button v-if="!busy || canSend" class="primary send" :disabled="!canSend" :title="busy ? 'Während der Arbeit senden' : 'Senden'" aria-label="Senden" @click="submit"><Icon name="send" :size="16" /></button>
       </div>
     </div>
   </div>

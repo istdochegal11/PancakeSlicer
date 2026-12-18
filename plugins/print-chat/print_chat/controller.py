@@ -443,27 +443,41 @@ class Controller:
                     item["refs"] = prev["refs"]
                 chat.upsert(item)
                 self.post({"t": "item", "chat": chat.id, "item": item})
+        elif kind == "segment":
+            self.loop.create_task(self._segment_end(ev))
         elif kind == "turn.end":
             self.loop.create_task(self._turn_end(ev))
 
+    async def _finish_item(self, chat, item_id):
+        item = chat.find(item_id)
+        if not item:
+            return True
+        refs = await asyncio.to_thread(self._snapshot_refs, chat, item)
+        if chat.deleted:
+            await asyncio.to_thread(shutil.rmtree, chat.root, True)
+            return False
+        item["refs"] = refs
+        chat.upsert(item)
+        self.post({"t": "item", "chat": chat.id, "item": item})
+        return True
+
+    async def _segment_end(self, ev):
+        chat = self.chats.get(ev.get("chat"))
+        if chat and not chat.deleted:
+            await self._finish_item(chat, ev.get("item_id"))
+
     async def _turn_end(self, ev):
         chat = self.chats.get(ev.get("chat"))
-        if self.pending_turns.get(ev.get("chat")) == ev.get("item_id"):
+        if self.pending_turns.get(ev.get("chat")) in [ev.get("item_id"), *(ev.get("dropped") or [])]:
             self.pending_turns.pop(ev.get("chat"), None)
         if not chat or chat.deleted:
             return
         if ev.get("session_id"):
             chat.data["session_id"] = ev["session_id"]
-        item = chat.find(ev.get("item_id"))
-        if item:
-            refs = await asyncio.to_thread(self._snapshot_refs, chat, item)
-            if chat.deleted:
-                await asyncio.to_thread(shutil.rmtree, chat.root, True)
-                return
-            item["refs"] = refs
-            chat.upsert(item)
-            self.post({"t": "item", "chat": chat.id, "item": item})
-        self._set_busy(chat, False)
+        if not await self._finish_item(chat, ev.get("item_id")):
+            return
+        if chat.id not in self.pending_turns:
+            self._set_busy(chat, False)
         chat.save(force=True)
         if ev.get("auth_required"):
             await self._to_worker({"op": "auth.status"})
@@ -902,9 +916,7 @@ class Controller:
         if not chat:
             self.post({"t": "toast", "level": "error", "text": "Chat nicht gefunden."})
             return
-        if chat.busy:
-            self.post({"t": "toast", "level": "error", "text": "Claude arbeitet noch an der letzten Nachricht."})
-            return
+        steer = chat.busy and chat.id in self.pending_turns
         if self.auth.get("state") != "signed_in":
             self.post({"t": "toast", "level": "error", "text": "Bitte zuerst bei Claude anmelden."})
             return
@@ -949,6 +961,7 @@ class Controller:
                 "mcp": self.env.mcp_servers(settings),
                 "env": {"PANCAKE_URL": agent.get("PANCAKE_URL", ""), "PANCAKE_TOKEN": agent.get("PANCAKE_TOKEN", "")},
                 "content": content,
+                "steer": steer,
             }
             if chat.deleted:
                 return
@@ -964,7 +977,8 @@ class Controller:
         pending.update({"done": True, "error": error})
         chat.upsert(pending)
         self.post({"t": "item", "chat": chat.id, "item": pending})
-        self._set_busy(chat, False)
+        if not steer:
+            self._set_busy(chat, False)
 
     async def _resolve(self, msg):
         req = str(msg.get("req") or "")
