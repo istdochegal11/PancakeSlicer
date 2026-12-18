@@ -20,6 +20,7 @@ const WhatYouCanDo = preloadable(() => import('./WhatYouCanDo'));
 const MixedFilaments = preloadable(() => import('./MixedFilaments'));
 const SetupWizard = preloadable(() => import('./FirstRun').then((m) => ({ default: m.SetupWizard })));
 const PluginManager = preloadable(() => import('../plugins/PluginManager'), { idle: false });
+const SpoolmanPreferences = preloadable(() => import('../spoolman/SpoolmanPreferences'), { idle: false });
 
 const close = () => setState({ appDialog: null });
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl';
@@ -97,6 +98,8 @@ function Preferences() {
             <div className="form-row"><span>MCP client config</span><button type="button" className="btn-secondary" disabled={!localAccess.enabled} onClick={copyMcpConfig}>{copied ? 'Copied' : 'Copy JSON'}</button></div>
           </>
         )}
+        <h3 className="modal-group">Spoolman</h3>
+        <Suspense fallback={null}><SpoolmanPreferences /></Suspense>
         <h3 className="modal-group">Advanced</h3>
         <label className="modal-check"><Check checked={developerMode} onCheckedChange={(next) => setDeveloperMode(next)} />Developer mode</label>
         {<label className="modal-check"><Check checked={mixed} onCheckedChange={(next) => setMixedTemperatures(next)} />Allow mixed filament temperatures</label>}

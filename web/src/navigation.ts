@@ -5,6 +5,8 @@ export function openLibrary(type: PresetType, target: Omit<LibraryTarget, 'type'
   setState({ tab: 'library', library: { type, ...target, at: Date.now() } });
 }
 
+export const openSpools = () => openLibrary(getState().library.type, { spools: true });
+
 export function openDevice(printer = getState().printer) {
   setState({ tab: 'device', appDialog: null, device: { printer, at: Date.now() } });
 }

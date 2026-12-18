@@ -130,7 +130,7 @@ export interface HeadInfo {
 }
 
 export type PresetUx = { kind: 'export' } | { kind: 'import' };
-export interface LibraryTarget { type: PresetType; name?: string; edit?: boolean; add?: boolean; compare?: string;
+export interface LibraryTarget { type: PresetType; name?: string; edit?: boolean; add?: boolean; compare?: string; spools?: boolean;
   stage?: import('../profiles/project-draft').ProfileSave; at: number }
 
 export interface SlideOutTarget { type: PresetType; key: string; setting?: string; at: number }
