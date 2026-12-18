@@ -1,0 +1,72 @@
+---
+name: cad-modeling
+description: Create or modify printable 3D models with build123d (parametric Python CAD), trimesh and manifold3d, following FDM design rules. Use when the user wants a new part, a change to a part, a fix to an uploaded mesh, or a part recreated from a photo or drawing.
+---
+
+# CAD modeling for FDM
+
+## Workflow
+1. Write `models/<name>.py` with every dimension as a named parameter at the top (mm). Assign the final object to `result` (a Part, or a dict of name -> Part for several bodies).
+2. `printkit export models/<name>.py` -> STEP, STL, 3MF next to the script, prints size, volume and validity.
+3. `printkit check models/<name>.stl` and `printkit render models/<name>.stl`, then Read the PNG and compare with the request. Fix and repeat until it is right.
+4. Show it: `![<name>](models/<name>.stl)`. For changes keep the script, bump the version in the file name (`<name>_v2.py`), never overwrite something already shown.
+
+## build123d cheat sheet
+```python
+from build123d import *
+
+with BuildPart() as p:
+    Box(40, 20, 3, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    with Locations((0, 0, 3)):
+        Cylinder(5, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    with Locations((10, 0, 0)):
+        Hole(1.7)
+    fillet(p.edges().filter_by(Axis.Z), radius=1)
+    chamfer(p.edges().group_by(Axis.Z)[0], length=0.4)
+result = p.part
+```
+- Sketch + extrude: `with BuildSketch(Plane.XY) as s: Rectangle(20, 10); Circle(3, mode=Mode.SUBTRACT)` then `extrude(amount=5)`; `revolve`, `loft`, `sweep`, `offset(amount=-2, openings=top_face)` for shells.
+- Selectors: `p.faces().sort_by(Axis.Z)[-1]` (top), `p.edges().filter_by(Axis.Z)`, `group_by`.
+- Algebra mode: `part = Box(10, 10, 10) - Cylinder(3, 10)`; `Pos(x, y, z) * shape`, `Rot(0, 0, 45) * shape`.
+- Text: `Text("ABC", font_size=8)` in a sketch, then `extrude(amount=0.6)` or `mode=Mode.SUBTRACT`.
+- Threads and fasteners: `bd_warehouse.thread.IsoThread`, `bd_warehouse.fastener` (SocketHeadCapScrew, HexNut, clearance and tap holes).
+- Import: `import_step`, `import_stl` (mesh, not editable as B-rep). Export via printkit.
+- If an OCCT boolean or fillet fails: smaller radius, fillet earlier, split the operation, or do the boolean on meshes with manifold3d / trimesh.
+
+## Recreating parts from photos
+A photo has no scale and is distorted by perspective. Get both under control before modeling, and say how exact the result can be.
+1. Look at the photo (Read it). `printkit image info` gives size and camera data. Find a scale reference: a sheet of paper under the part (best), a ruler, a coin, a known screw, or ask the user for one measured dimension.
+2. Paper under the part: `printkit image rectify photo.jpg --size a4` detects the sheet, removes the perspective and writes an image at 10 px/mm (`--corners x,y,...` if detection fails, `--size WxH` for other rectangles). Only valid for flat parts or the face lying on the paper; parts with height look bigger at the top.
+3. Outline: `printkit image contour renders/<name>_rectified.png --px-per-mm 10 --margin 30` -> JSON with polygons in mm (y up), fitted circles and rectangles, an SVG, and an overlay PNG. Read the overlay and check every red line. Shadows and reflections break it: use `--threshold`, `--invert`, `printkit image crop` first, or trace points by hand.
+4. Without paper: `printkit image grid` to read pixel coordinates, `printkit image crop` to zoom into details, `printkit image measure photo.jpg --ref x0,y0,x1,y1:50mm --line ...` to measure against the reference (same plane only), `printkit image annotate` to draw your reading on the photo and show it to the user for confirmation.
+5. Model it as a clean parametric part: holes as true circles at standard sizes (M3 3.4, M4 4.5 ...), round values where the photo is within tolerance, thickness and anything not visible from the user. Use the polygon directly only for organic outlines:
+```python
+import json
+from build123d import *
+shape = json.load(open("renders/photo_rectified_contour.json"))["shapes"][0]
+THICKNESS = 4.0
+with BuildPart() as p:
+    with BuildSketch():
+        Polygon(*map(tuple, shape["outer"]), align=None)
+        for hole in shape["holes"]:
+            if "circle" in hole:
+                with Locations(tuple(hole["circle"]["center"])):
+                    Circle(hole["circle"]["d"] / 2, mode=Mode.SUBTRACT)
+            else:
+                Polygon(*map(tuple, hole["points"]), align=None, mode=Mode.SUBTRACT)
+    extrude(amount=THICKNESS)
+result = p.part
+```
+6. Compare: render the result with `printkit render` and put it next to the photo; list the dimensions you assumed and ask the user to check the critical ones (or to print a thin test slice first).
+
+## Mesh edits (uploaded STL/3MF)
+- `trimesh.load(path, force="mesh")`; scale, rotate, `mesh.split()`, `trimesh.repair.fill_holes`, `mesh.fix_normals()`.
+- Robust booleans: `manifold3d` (`Manifold(Mesh(vert_properties=..., tri_verts=...))`, `+`, `-`, `^`), or `trimesh.boolean.difference([...], engine="manifold")`.
+- Holes or cutouts in an uploaded part: model the cutter in build123d, export STL, subtract with manifold3d.
+
+## FDM design rules (scale with nozzle diameter d)
+- Walls at least 3*d (1.2 mm for 0.4, 0.6 mm for 0.2); smallest positive feature about 2*d; embossed text stroke at least 1.5*d, engraved text 0.6 mm deep.
+- Clearances: press fit 0.1, snug 0.15-0.2, sliding 0.25-0.35 mm per side. Holes print undersized: add 0.2-0.4 mm to diameters (M3 clearance 3.3-3.4, M3 heat-set insert per insert spec, usually 4.0-4.2).
+- Overhangs up to 45° print without support; bridges up to about 10-15 mm. Use chamfers instead of fillets on bottom edges. Teardrop or diamond shape for horizontal holes larger than about 6 mm.
+- Flat, large base on the bed; split parts that would need lots of support; add a 0.2-0.4 mm elephant-foot chamfer on mating bottom edges.
+- Layer lines are weak: orient so loads run along layers, not across them.

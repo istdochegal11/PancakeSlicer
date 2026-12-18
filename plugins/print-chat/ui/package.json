@@ -1,0 +1,25 @@
+{
+  "name": "print-chat-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --open /ui.html",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "build": "vue-tsc --noEmit -p tsconfig.json && vite build"
+  },
+  "dependencies": {
+    "markdown-it": "14.3.3",
+    "three": "0.187.0",
+    "vue": "3.5.47"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "14.2.0",
+    "@types/three": "0.187.0",
+    "@vitejs/plugin-vue": "6.1.1",
+    "typescript": "5.9.3",
+    "vite": "8.3.8",
+    "vite-plugin-singlefile": "2.3.4",
+    "vue-tsc": "3.3.14"
+  }
+}

@@ -1,0 +1,33 @@
+---
+name: print-workflow
+description: Slice, check and send a model to a printer with PancakeSlicer (profiles, slice inspection, preflight, sending, Snapmaker U1 toolhead mapping, monitoring). Use whenever a model should be sliced or printed.
+---
+
+# Print workflow
+
+## 1. Pick printer, configuration and profiles
+- `printkit printers` (add `--details` for live state, loaded filament, printer.cfg nozzle sizes). Several configurations with the same address are one physical device.
+- Choose the configuration that matches the nozzle/toolhead the user wants. Respect the user's own instructions in the system prompt about toolheads and nozzles.
+- Use exact profile names: MCP `list_printers`, `list_profiles` (processes, filaments, methods). Look up setting keys with `profile_search` kind=settings before overriding anything; never invent keys.
+
+## 2. Prepare the model
+- `printkit check FILE --bed WxDxH`; if needed `printkit orient FILE` (writes `<name>_oriented.stl`) and check again.
+- Flat side down, overhangs over 45° only where supports are acceptable, long thin parts lying down.
+
+## 3. Slice
+- MCP `slice_model` with printer, process, filaments, optional `settings` overrides and method (non-planar methods only when asked or clearly useful).
+- Alternative CLI: `pancakeslicer slice FILE --printer P --process Q --filament F --set key=value -o slices/out.gcode`.
+- Always run `slice_inspect` afterwards and fix what it reports: floating islands or unsupported overhangs (supports, orientation), too short layer times on small parts (min layer time, cooling), adhesion (brim), temperature mismatches.
+- `slice_render` (sheet, or a single layer) to look at critical layers yourself.
+- Typical overrides: `enable_support`, `support_type`, `brim_type`/`brim_width`, `sparse_infill_density`, `wall_loops`, `layer_height`. Check names with `profile_search`.
+
+## 4. Preflight and send
+- MCP `printer_preflight` with the job: printer online and idle, no errors, loaded material matches, camera picture shows an empty bed. Stop and ask if the bed is not clear or the material does not match.
+- Bambu: the server checks nozzle and AMS mapping itself.
+- Snapmaker U1 (Klipper/Moonraker, four toolheads): `send_job` has no head mapping and defaults to filament n -> toolhead n. When toolheads matter, get the plan with `GET $PANCAKE_URL/api/v1/jobs/<job_id>/send/u1?printer=<connection id>` (shows loaded heads, used filaments and a suggested map) and send with an explicit map: `POST $PANCAKE_URL/api/v1/jobs/<job_id>/send` with JSON `{"printer": "<connection id>", "head_map": [[filament_index, head_index], ...]}` (0-based). Only map to heads the user allows for that configuration.
+- Other printers: MCP `send_job` with `confirm=true`.
+- Tell the user in one or two lines: printer, configuration, nozzle/toolhead, material, estimated time, anything risky.
+
+## 5. Monitor
+- `printer_status` and `camera_snapshot` after the first layers; show the snapshot inline if it is useful.
+- Pause/stop with `printer_control` only when the user asks or there is clear damage risk (spaghetti, detached part), and say why.

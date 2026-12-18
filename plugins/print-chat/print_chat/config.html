@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<style>
+body{margin:0;padding:12px;font-family:var(--orca-font);color:var(--orca-fg);background:var(--orca-bg);font-size:13px}
+label{display:block;margin:0 0 12px}
+span{display:block;margin-bottom:4px;font-weight:600}
+small{display:block;color:var(--orca-muted);margin-top:4px}
+textarea,input,select{width:100%;box-sizing:border-box;font:inherit;color:inherit;background:transparent;border:1px solid var(--orca-border);border-radius:6px;padding:6px 8px}
+textarea{min-height:160px;resize:vertical}
+.row{display:flex;gap:8px;align-items:center}
+button{font:inherit;border:0;border-radius:6px;padding:6px 14px;background:var(--orca-accent);color:var(--orca-accent-fg);cursor:pointer}
+#status{color:var(--orca-muted)}
+</style>
+</head>
+<body>
+<form id="f">
+<label><span>Eigene Anweisungen</span><textarea name="instructions" placeholder="z. B. U1: T0–T2 haben 0.4er Düsen, T3 die 0.2er …"></textarea><small>Wird an den System-Prompt angehängt und gilt ab der nächsten Nachricht.</small></label>
+<label><span>Modell</span><input name="model" list="models" placeholder="Standard"><datalist id="models"><option value="sonnet"><option value="opus"><option value="haiku"></datalist></label>
+<label><span>PancakeSlicer-Token (optional)</span><input name="token" type="password" autocomplete="off"><small>Nur nötig, wenn der Server Zugriffstokens verlangt (Scopes read, slice, print).</small></label>
+<label><span>Chats löschen nach (Tagen, 0 = nie)</span><input name="cleanup_days" type="number" min="0" step="1"></label>
+<div class="row"><button type="submit">Speichern</button><span id="status"></span></div>
+</form>
+<script>
+const f = document.getElementById('f'), status = document.getElementById('status');
+const fill = (c) => { c = c || {}; f.instructions.value = c.instructions || ''; f.model.value = c.model || ''; f.token.value = c.token || ''; f.cleanup_days.value = c.cleanup_days ?? 30; };
+orca.onConfig(fill);
+f.addEventListener('submit', (e) => {
+  e.preventDefault();
+  status.textContent = 'Speichert …';
+  orca.saveConfig({ instructions: f.instructions.value, model: f.model.value.trim(), token: f.token.value.trim(), cleanup_days: Math.max(0, parseInt(f.cleanup_days.value, 10) || 0) })
+    .then(() => { status.textContent = 'Gespeichert'; }, (err) => { status.textContent = String(err && err.message || err); });
+});
+</script>
+</body>
+</html>
