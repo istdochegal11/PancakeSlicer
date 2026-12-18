@@ -1,6 +1,9 @@
+import base64
+import hashlib
 import json
 import re
 import os
+import struct
 import sys
 import threading
 import time
@@ -15,7 +18,10 @@ SPOOLMAN_URL = os.environ.get("SPOOLMAN_URL", "").strip().rstrip("/")
 PRINTER = os.environ.get("MOCK_PRINTER", "u1").strip().lower()
 PRINTER_NAME = os.environ.get("MOCK_PRINTER_NAME", "Snapmaker U1").strip()
 API_KEY = os.environ.get("MOONRAKER_API_KEY", "")
+MOONRAKER_SPOOLMAN = os.environ.get("MOCK_MOONRAKER_SPOOLMAN", "1").strip().lower() not in ("0", "false", "no", "off")
+PRINT_SECONDS = max(1.0, float(os.environ.get("MOCK_PRINT_SECONDS", "20")))
 U1 = PRINTER in ("u1", "u1-stock")
+SPOOL_MACRO = PRINTER == "u1"
 TOOLS = 4 if U1 else 1
 EXTRUDERS = ["extruder"] + [f"extruder{n}" for n in range(1, TOOLS)]
 CACHE_SECONDS = 5.0
@@ -65,6 +71,8 @@ state_lock = threading.Lock()
 state = {
     "active_spool": spool_id_value(os.environ.get("MOCK_ACTIVE_SPOOL") or None, "MOCK_ACTIVE_SPOOL"),
     "database": {},
+    "tool_spools": env_spool_ids(),
+    "print": None,
 }
 cache_lock = threading.Lock()
 cache = {"health_at": float("-inf"), "health": False, "spools_at": float("-inf"), "spools": None}
@@ -116,7 +124,8 @@ def spoolman_spools():
 
 def tool_spools():
     spools = [s for s in spoolman_spools() if not s.get("archived")]
-    chosen = env_spool_ids()
+    with state_lock:
+        chosen = None if state["tool_spools"] is None else list(state["tool_spools"])
     if chosen is not None:
         by_id = {s.get("id"): s for s in spools}
         return [by_id.get(spool_id) for spool_id in chosen]
@@ -170,6 +179,84 @@ def print_task_config():
     return config
 
 
+def same_location(a, b):
+    return " ".join(str(a or "").split()).casefold() == " ".join(str(b or "").split()).casefold()
+
+
+def set_spool_id(channel, spool_id):
+    if channel < 0 or channel >= TOOLS:
+        raise MoonrakerError(400, f"CHANNEL must be between 0 and {TOOLS - 1}")
+    with state_lock:
+        if state["tool_spools"] is not None:
+            state["tool_spools"][channel] = spool_id or None
+    if not SPOOLMAN_URL:
+        return
+    location = f"{PRINTER_NAME} T{channel + 1}"
+    try:
+        for spool in spoolman_request("GET", "/v1/spool")[1] or []:
+            if spool.get("id") != spool_id and same_location(spool.get("location"), location):
+                spoolman_request("PATCH", f"/v1/spool/{spool['id']}", body={"location": ""}, timeout=15.0)
+        if spool_id:
+            spoolman_request("PATCH", f"/v1/spool/{spool_id}", body={"location": location}, timeout=15.0)
+    except urllib.error.HTTPError as exc:
+        raise MoonrakerError(400, f"SET_SPOOL_ID: Spoolman refused it: {spoolman_error_message(exc)}") from None
+    except (OSError, ValueError) as exc:
+        raise MoonrakerError(503, f"SET_SPOOL_ID: Spoolman request failed: {exc}") from None
+    with cache_lock:
+        cache["spools_at"] = float("-inf")
+
+
+def gcode_script(args):
+    script = str(args.get("script", ""))
+    print(f"gcode script: {script}", file=sys.stderr, flush=True)
+    for line in script.splitlines():
+        words = line.split()
+        if not words or words[0].upper() != "SET_SPOOL_ID" or not SPOOL_MACRO:
+            continue
+        params = {k.upper(): v for k, _, v in (w.partition("=") for w in words[1:])}
+        try:
+            set_spool_id(int(params.get("CHANNEL", "")), int(params.get("SPOOL_ID", "0") or 0))
+        except ValueError:
+            raise MoonrakerError(400, "SET_SPOOL_ID needs CHANNEL=<n> SPOOL_ID=<id>") from None
+    return "ok"
+
+
+def start_print(filename, options=None):
+    with state_lock:
+        state["print"] = {"filename": str(filename), "started": time.monotonic()}
+    print(f"print start: {filename} options={json.dumps(options or {})}", file=sys.stderr, flush=True)
+
+
+def current_print():
+    with state_lock:
+        job = state["print"]
+    if not job:
+        return None, 0.0, 0.0
+    elapsed = time.monotonic() - job["started"]
+    return job["filename"], min(1.0, elapsed / PRINT_SECONDS), elapsed
+
+
+def print_stats():
+    filename, progress, elapsed = current_print()
+    if filename is None:
+        return {"filename": "", "total_duration": 0.0, "print_duration": 0.0, "filament_used": 0.0,
+                "state": "standby", "message": "", "info": {"total_layer": None, "current_layer": None}}
+    return {"filename": filename, "total_duration": round(elapsed, 2), "print_duration": round(min(elapsed, PRINT_SECONDS), 2),
+            "filament_used": 0.0, "state": "printing" if progress < 1.0 else "complete", "message": "",
+            "info": {"total_layer": 100, "current_layer": int(progress * 100)}}
+
+
+def virtual_sdcard():
+    filename, progress, _ = current_print()
+    return {"file_path": filename, "progress": round(progress, 4), "is_active": filename is not None and progress < 1.0,
+            "file_position": 0, "file_size": 0}
+
+
+def start_local_print(args):
+    start_print(required_str(args, "path"), args.get("options"))
+    return {"state": "success"}
+
+
 def filament_detect():
     return {"info": [{"CARD_UID": "NONE"} for _ in range(TOOLS)], "state": [0] * TOOLS,
             "config": {"startup_stay": False}}
@@ -192,10 +279,8 @@ def extruder(index):
 
 OBJECTS = {
     "webhooks": lambda: {"state": "ready", "state_message": "Printer is ready"},
-    "print_stats": lambda: {"filename": "", "total_duration": 0.0, "print_duration": 0.0, "filament_used": 0.0,
-                            "state": "standby", "message": "", "info": {"total_layer": None, "current_layer": None}},
-    "virtual_sdcard": lambda: {"file_path": None, "progress": 0.0, "is_active": False, "file_position": 0,
-                               "file_size": 0},
+    "print_stats": print_stats,
+    "virtual_sdcard": virtual_sdcard,
     "display_status": lambda: {"progress": 0.0, "message": None},
     "toolhead": toolhead,
     "heater_bed": heater(23.9),
@@ -227,13 +312,13 @@ def objects_query(args):
 
 
 def objects_list(args):
-    return {"objects": list(OBJECTS)}
+    return {"objects": list(OBJECTS) + (["gcode_macro SET_SPOOL_ID"] if SPOOL_MACRO else [])}
 
 
 def server_info(args):
     components = ["database", "file_manager", "klippy_apis", "machine", "data_store", "history"]
     return {"klippy_connected": True, "klippy_state": "ready",
-            "components": components + (["spoolman"] if SPOOLMAN_URL else []), "failed_components": [],
+            "components": components + (["spoolman"] if SPOOLMAN_URL and MOONRAKER_SPOOLMAN else []), "failed_components": [],
             "registered_directories": ["config", "logs", "gcodes", "config_examples", "docs"], "warnings": [],
             "websocket_count": 0, "moonraker_version": "v0.9.3-mock", "missing_klippy_requirements": [],
             "api_version": [1, 5, 0], "api_version_string": "1.5.0"}
@@ -267,7 +352,7 @@ def system_info(args):
 
 
 def require_spoolman():
-    if not SPOOLMAN_URL:
+    if not SPOOLMAN_URL or not MOONRAKER_SPOOLMAN:
         raise MoonrakerError(404, "Not Found")
 
 
@@ -374,8 +459,8 @@ ROUTES = {
     "/server/spoolman/proxy": {"POST": spoolman_proxy},
     "/server/database/item": {"GET": database_get, "POST": database_post},
     "/server/files/metadata": {"GET": file_metadata},
-    "/printer/gcode/script": {"POST": lambda args: print(f"gcode script: {args.get('script', '')}", file=sys.stderr, flush=True) or "ok"},
-    "/printer/print/start": {"POST": lambda args: print(f"print start: {args.get('filename', '')}", file=sys.stderr, flush=True) or "ok"},
+    "/printer/gcode/script": {"POST": gcode_script},
+    "/printer/print/start": {"POST": lambda args: start_print(required_str(args, "filename")) or "ok"},
 }
 
 RPC_METHODS = {
@@ -391,6 +476,8 @@ RPC_METHODS = {
     "server.database.get_item": database_get,
     "server.database.post_item": database_post,
     "server.files.metadata": file_metadata,
+    "printer.gcode.script": gcode_script,
+    "server.files.start_local_print": start_local_print,
 }
 
 
@@ -441,7 +528,68 @@ class Handler(BaseHTTPRequestHandler):
         name = match.group(1).decode("utf-8", "replace") if match else "upload.gcode"
         UPLOADS.append({"filename": name, "bytes": len(raw), "spooler_marked": b"Spooler" in raw[-4096:]})
         print(f"upload {name}: {len(raw)} bytes", file=sys.stderr, flush=True)
-        return {"item": {"path": name, "root": "gcodes"}, "action": "create_file", "print_started": False}
+        started = re.search(rb'name="print"\r\n\r\ntrue', raw) is not None
+        if started:
+            start_print(name)
+        return {"item": {"path": name, "root": "gcodes"}, "action": "create_file", "print_started": started}
+
+    def read_frame(self):
+        head = self.rfile.read(2)
+        if len(head) < 2:
+            return None
+        opcode, masked, length = head[0] & 0x0F, head[1] & 0x80, head[1] & 0x7F
+        if length == 126:
+            length = struct.unpack(">H", self.rfile.read(2))[0]
+        elif length == 127:
+            length = struct.unpack(">Q", self.rfile.read(8))[0]
+        mask = self.rfile.read(4) if masked else b""
+        data = self.rfile.read(length)
+        if masked:
+            data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+        return opcode, data
+
+    def write_frame(self, opcode, payload):
+        n = len(payload)
+        head = bytes([0x80 | opcode])
+        if n < 126:
+            head += bytes([n])
+        elif n < 65536:
+            head += bytes([126]) + struct.pack(">H", n)
+        else:
+            head += bytes([127]) + struct.pack(">Q", n)
+        self.wfile.write(head + payload)
+        self.wfile.flush()
+
+    def websocket(self):
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept)
+        self.end_headers()
+        self.wfile.flush()
+        self.close_connection = True
+        while True:
+            frame = self.read_frame()
+            if frame is None:
+                return
+            opcode, payload = frame
+            if opcode == 8:
+                self.write_frame(8, b"")
+                return
+            if opcode == 9:
+                self.write_frame(10, payload)
+                continue
+            if opcode != 1:
+                continue
+            try:
+                message = json.loads(payload.decode("utf-8"))
+            except ValueError:
+                continue
+            reply = jsonrpc(message)
+            if isinstance(message, dict) and message.get("id") is not None:
+                self.write_frame(1, json.dumps(reply).encode("utf-8"))
 
     def handle_request(self, method):
         parts = urllib.parse.urlsplit(self.path)
@@ -450,6 +598,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             args = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+            if parts.path == "/websocket" and method == "GET" and self.headers.get("Upgrade", "").lower() == "websocket":
+                self.websocket()
+                return
             if parts.path == "/server/files/upload" and method == "POST":
                 self.send_json(201, {"result": self.upload()})
                 return

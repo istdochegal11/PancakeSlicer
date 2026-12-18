@@ -372,6 +372,8 @@ type Transfer struct {
 	JobErrors []PrinterMessage `json:"job_errors,omitempty"`
 	Project   string           `json:"project,omitempty"`
 	Version   uint64           `json:"version,omitempty"`
+	Usage     []spoolUsage     `json:"usage,omitempty"`
+	Booking   string           `json:"booking,omitempty"`
 	Started   time.Time        `json:"started"`
 	Finished  *time.Time       `json:"finished,omitempty"`
 
@@ -697,6 +699,7 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 	}
 	var amsMapping []int
 	var amsMapping2 []bambuTrayAddress
+	var usedTrays map[int]string
 	if p.Kind == "bambu-lan" && start {
 		sliced, err := readBambuJobMapping(j.OutputPath("gcode.3mf"))
 		if err != nil {
@@ -727,9 +730,11 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		ids := make([]int, len(plan.Slots))
+		usedTrays = map[int]string{}
 		for i, row := range plan.Slots {
 			if ids[i] = -1; row.tray != nil {
 				ids[i] = row.tray.ID
+				usedTrays[i] = slotID(*row.tray)
 			}
 		}
 		if err := checkSendTopology(sliced, j.submittedFilamentMap(), status, ids, p.Name); err != nil {
@@ -771,6 +776,10 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project, version := s.workspace.versionOfJob(j.ID)
+	var usage []spoolUsage
+	if start {
+		usage = s.sendUsage(j, p, body.HeadMap, usedTrays)
+	}
 	m := s.sends
 	m.mu.Lock()
 	if !m.holds(p) {
@@ -800,7 +809,7 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancelCause(base)
 	t := &Transfer{ID: newSendID(), Job: j.ID, Printer: p.Printer, Name: p.Name, Kind: p.Kind, Start: start, Filename: filename, State: TransferUploading,
 		Total: st.Size(), Started: time.Now().UTC(), sent: &atomic.Int64{}, cancel: cancel}
-	t.Project, t.Version = project, version
+	t.Project, t.Version, t.Usage = project, version, usage
 	j.send = t
 	view := *t
 	j.mu.Unlock()
@@ -816,6 +825,9 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if pluginSendStarted != nil {
 		pluginSendStarted(j, view)
+	}
+	if len(usage) > 0 {
+		s.watchUsage(t.ID)
 	}
 	go s.runSend(ctx, stopTimeout, j, t, p, f, client, options, resend)
 	w.Header().Set("Location", "/api/jobs/"+j.ID+"/send")

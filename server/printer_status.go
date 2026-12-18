@@ -26,6 +26,7 @@ type statusHub struct {
 	wake      chan struct{}
 	idle      *time.Timer
 	listeners map[string]map[chan bambuHeard]struct{}
+	enrich    func(key string, st *PrinterStatus)
 }
 
 type bambuHeard struct {
@@ -199,6 +200,12 @@ func (h *statusHub) reconcile() {
 func (h *statusHub) set(from *monitor, st PrinterStatus) {
 	key := from.cfg.Printer
 	st.Printer = key
+	h.mu.Lock()
+	enrich := h.enrich
+	h.mu.Unlock()
+	if enrich != nil && st.Online {
+		enrich(key, &st)
+	}
 	h.mu.Lock()
 	prev, ok := h.status[key]
 	if h.monitors[key] != from {
@@ -381,9 +388,10 @@ func (s *Server) snapshot() statusSnapshot {
 }
 
 type sendHistory struct {
-	path string
-	mu   sync.Mutex
-	list []Transfer
+	path  string
+	mu    sync.Mutex
+	list  []Transfer
+	ended func(Transfer)
 }
 
 const sendHistoryCap = 5000
@@ -565,14 +573,23 @@ func (h *sendHistory) recordEnd(st PrinterStatus) bool {
 		return false
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	changed, ended := h.recordEndLocked(st, end, running)
+	hook := h.ended
+	h.mu.Unlock()
+	if ended != nil && hook != nil {
+		hook(*ended)
+	}
+	return changed
+}
+
+func (h *sendHistory) recordEndLocked(st PrinterStatus, end string, running bool) (bool, *Transfer) {
 	for i := len(h.list) - 1; i >= 0; i-- {
 		t := &h.list[i]
 		if t.Printer != st.Printer || !t.Start {
 			continue
 		}
 		if t.Outcome != "printing" || t.JobEnd != "" || st.At.Before(t.Started) || sendStem(t.Filename) != sendStem(st.File) {
-			return false
+			return false, nil
 		}
 		if running || !t.Running {
 			changed := running && !t.Running
@@ -580,7 +597,7 @@ func (h *sendHistory) recordEnd(st PrinterStatus) bool {
 			if changed {
 				h.writeLocked()
 			}
-			return changed
+			return changed, nil
 		}
 		t.JobEnd = end
 		at := st.At
@@ -589,7 +606,51 @@ func (h *sendHistory) recordEnd(st PrinterStatus) bool {
 			t.JobErrors = st.Messages
 		}
 		h.writeLocked()
-		return true
+		ended := *t
+		return true, &ended
+	}
+	return false, nil
+}
+
+func (h *sendHistory) claimUsage(id, state string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := range h.list {
+		if t := &h.list[i]; t.ID == id {
+			if t.Booking != "" {
+				return false
+			}
+			t.Booking = state
+			h.writeLocked()
+			return true
+		}
+	}
+	return false
+}
+
+func (h *sendHistory) finishUsage(id string, usage []spoolUsage) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := range h.list {
+		if t := &h.list[i]; t.ID == id {
+			t.Usage, t.Booking = usage, "booked"
+			h.writeLocked()
+			return
+		}
+	}
+}
+
+func (h *sendHistory) usagePending(id string) bool {
+	if h == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := len(h.list) - 1; i >= 0; i-- {
+		t := h.list[i]
+		if t.ID == id {
+			return t.JobEnd == "" && (t.active() || t.Outcome == "printing" || t.Outcome == "unconfirmed")
+		}
 	}
 	return false
 }

@@ -21,12 +21,16 @@ type slotTray struct {
 }
 
 type slotReport struct {
-	Slot      string   `json:"slot"`
-	Label     string   `json:"label"`
-	Tray      slotTray `json:"tray"`
-	Remaining *int     `json:"remaining"`
-	Spool     *string  `json:"spool"`
-	Earlier   *string  `json:"earlier,omitempty"`
+	Slot       string   `json:"slot"`
+	Label      string   `json:"label"`
+	Tray       slotTray `json:"tray"`
+	Remaining  *int     `json:"remaining"`
+	Spool      *string  `json:"spool"`
+	SpoolID    *int     `json:"spool_id,omitempty"`
+	RemainingG *float64 `json:"remaining_g,omitempty"`
+	SpoolName  string   `json:"spool_name,omitempty"`
+	Low        bool     `json:"low"`
+	Earlier    *string  `json:"earlier,omitempty"`
 }
 
 type printerSlots struct {
@@ -71,13 +75,14 @@ type matchedSlotDoc struct {
 }
 
 type filamentSlotStore struct {
-	mu   sync.Mutex
-	path string
-	doc  *slotDoc
+	mu     sync.Mutex
+	path   string
+	doc    *slotDoc
+	spools *spoolCache
 }
 
 func newFilamentSlotStore(dir string) *filamentSlotStore {
-	return &filamentSlotStore{path: filepath.Join(dir, "printer-slots.json")}
+	return &filamentSlotStore{path: filepath.Join(dir, "printer-slots.json"), spools: &spoolCache{}}
 }
 
 func (st *filamentSlotStore) load() (*slotDoc, error) {
@@ -120,6 +125,9 @@ func (st *filamentSlotStore) save() error {
 }
 
 func slotID(t AMSTray) string {
+	if t.Kind == "head" {
+		return fmt.Sprintf("head%d", t.Slot)
+	}
 	if t.Kind == "external" {
 		if t.Extruder != nil {
 			return map[bool]string{true: "ext.L", false: "ext.R"}[*t.Extruder == 0]
@@ -131,6 +139,8 @@ func slotID(t AMSTray) string {
 
 func slotLabel(t AMSTray, units int) string {
 	switch {
+	case t.Kind == "head":
+		return fmt.Sprintf("T%d", t.Slot+1)
 	case t.Kind == "external" && t.Extruder != nil:
 		return map[bool]string{true: "Left external spool", false: "Right external spool"}[*t.Extruder == 0]
 	case t.Kind == "external":
@@ -157,6 +167,7 @@ func earlierChoice(lib *resolve.Library, spools map[string]spoolChoice, spool *s
 }
 
 func (s *Server) printerSlotsFor(key string, lib *resolve.Library) (*printerSlots, error) {
+	spools := s.cachedSpools(true)
 	st, ok := s.sends.hub.current(key)
 	s.filamentSlots.mu.Lock()
 	defer s.filamentSlots.mu.Unlock()
@@ -173,13 +184,13 @@ func (s *Server) printerSlotsFor(key string, lib *resolve.Library) (*printerSlot
 	} else {
 		units := map[int]bool{}
 		for _, t := range st.Trays {
-			if t.Kind != "external" && t.Kind != "ams-ht" {
+			if t.Kind != "external" && t.Kind != "ams-ht" && t.Kind != "head" {
 				units[t.AMS] = true
 			}
 		}
 		out = &printerSlots{Online: true, Slots: []slotReport{}}
 		for _, t := range st.Trays {
-			r := slotReport{Slot: slotID(t), Label: slotLabel(t, len(units)), Tray: slotTray{Type: t.Type, Colour: t.Color, Name: t.Name, FilamentID: t.FilamentID}, Remaining: t.Remaining}
+			r := slotReport{Slot: slotID(t), Label: slotLabel(t, len(units)), Tray: slotTray{Type: t.Type, Colour: t.Color, Name: t.Name, FilamentID: t.FilamentID}, Remaining: t.Remaining, SpoolID: t.SpoolID}
 			if t.Spool != "" {
 				spool := t.Spool
 				r.Spool = &spool
@@ -209,6 +220,7 @@ func (s *Server) printerSlotsFor(key string, lib *resolve.Library) (*printerSlot
 	for i := range out.Slots {
 		out.Slots[i].Earlier = earlierChoice(lib, doc.Spools, out.Slots[i].Spool)
 	}
+	s.enrichSlots(key, lib, out.Slots, spools)
 	return out, nil
 }
 
@@ -304,4 +316,9 @@ func (s *Server) printerSlotRoutes(mux *http.ServeMux) {
 		choose(w, r, body.Filament)
 	})
 	mux.HandleFunc("DELETE /api/printer-slots/{printer}/{slot}", func(w http.ResponseWriter, r *http.Request) { choose(w, r, "") })
+	mux.HandleFunc("PUT /api/printer-slots/{printer}/{slot}/spool", s.putSlotSpool)
+	mux.HandleFunc("POST /api/printer-slots/{printer}/apply", s.applySlotSpools)
+	mux.HandleFunc("GET /api/jobs/{id}/filament-check", s.filamentCheck)
+	mux.HandleFunc("GET /api/slices/{id}/filament-check", s.filamentCheck)
+	s.wireSpoolUsage()
 }
