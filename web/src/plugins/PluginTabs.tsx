@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useTier } from '../breakpoints';
 import { Caret } from '../components/Caret';
+import { Glyph } from '../components/Glyph';
 import { MenuButton, type MenuEntry } from '../components/Menu';
 import { setState, useStore } from '../state/store';
 import { pageIcon, type Page } from './api';
@@ -9,9 +10,9 @@ import './plugins.css';
 
 const VISIBLE = 5;
 
-function PageIcon({ page }: { page: Page }) {
+function PageIcon({ page, fallback = null }: { page: Page; fallback?: ReactNode }) {
   const [broken, setBroken] = useState(false);
-  return page.has_icon && !broken ? <img className="plugin-tab-icon" src={pageIcon(page.id)} width={16} height={16} alt="" draggable={false} onError={() => setBroken(true)} /> : null;
+  return page.has_icon && !broken ? <img className="plugin-tab-icon" src={pageIcon(page.id)} width={16} height={16} alt="" draggable={false} onError={() => setBroken(true)} /> : fallback;
 }
 
 const pageItems = (pages: Page[], current: string | null): MenuEntry[] =>
@@ -51,7 +52,19 @@ export function PluginTabs() {
   const enabled = usePlugins((s) => s.enabled), pages = usePlugins((s) => s.pages), active = usePlugins((s) => s.active);
   const current = useStore((s) => s.tab === 'plugin') ? active : null;
   const phone = useTier() === 'phone', limit = useFit(pages);
-  if (!enabled || !pages.length || phone) return null;
+  if (!enabled || !pages.length) return null;
+  if (phone && pages.length === 1) {
+    const only = pages[0];
+    return <button type="button" aria-label={only.name} aria-pressed={current === only.id} className="view-tab plugin-tab plugin-tab-compact" onClick={() => openPluginPage(only.id)}>
+      <PageIcon key={only.id} page={only} fallback={<Glyph name="plugins"/>}/>
+    </button>;
+  }
+  if (phone) {
+    const picked = pages.find((p) => p.id === current);
+    return <MenuButton className={`view-tab plugin-tab plugin-tab-compact${picked ? ' on' : ''}`} label={picked ? `Plugin pages: ${picked.name}` : 'Plugin pages'} items={pageItems(pages, current)}>
+      {picked ? <PageIcon key={picked.id} page={picked} fallback={<Glyph name="plugins"/>}/> : <Glyph name="plugins"/>}<Caret/>
+    </MenuButton>;
+  }
   const inline = pages.slice(0, limit), rest = pages.slice(limit), picked = rest.find((p) => p.id === current);
   return <>
     {inline.map((p) => <button key={p.id} type="button" aria-label={p.name} aria-pressed={current === p.id} className="view-tab plugin-tab" onClick={() => openPluginPage(p.id)}>

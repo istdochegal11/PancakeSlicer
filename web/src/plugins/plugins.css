@@ -76,3 +76,4 @@
   :root.orca-parity .plugin-window { inset: 0 !important; width: auto !important; height: auto !important; border: 0; border-radius: 0; resize: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   :where(.orca-parity) .plugin-surface-bar { height: 44px; }
 }
+:where(.orca-parity) .compact-topbar .view-switch > .view-tab.plugin-tab-compact { min-width: 0; gap: 2px; padding-inline: var(--s-2); }
