@@ -36,9 +36,9 @@ func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
 	if _, err := io.WriteString(w, "retry: 600000\n\n"); err != nil {
 		return
 	}
-	sent, sessionSent, last := uint64(0), uint64(0), []byte(nil)
+	sent, sessionSent, spoolmanSent, last := uint64(0), uint64(0), uint64(0), []byte(nil)
 	for {
-		changed, sessionChanged := l.wait(), ws.sessionWait()
+		changed, sessionChanged, spoolmanChanged := l.wait(), ws.sessionWait(), s.spoolman.wait()
 		hub.mu.Lock()
 		wake := hub.wake
 		hub.mu.Unlock()
@@ -59,6 +59,12 @@ func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
 		if revision := ws.sessionRevision(); revision != sessionSent {
 			sessionSent = revision
 			if _, err := fmt.Fprintf(w, "event: session\ndata: {\"revision\":%d}\n\n", revision); err != nil {
+				return
+			}
+		}
+		if revision := s.spoolman.currentRevision(); revision != spoolmanSent {
+			spoolmanSent = revision
+			if _, err := fmt.Fprintf(w, "event: spoolman\ndata: {\"revision\":%d}\n\n", revision); err != nil {
 				return
 			}
 		}
@@ -87,6 +93,7 @@ func (s *Server) liveEvents(w http.ResponseWriter, r *http.Request) {
 				return
 			case <-changed:
 			case <-sessionChanged:
+			case <-spoolmanChanged:
 			case <-wake:
 			case <-tick:
 			case <-heartbeat.C:

@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -74,25 +77,112 @@ type SpoolmanStatus struct {
 }
 
 func (s *Server) spoolmanStatus(ctx context.Context) SpoolmanStatus {
-	return SpoolmanStatus{LowStockG: 100, MarginPct: 10, BookUsage: "auto"}
+	return s.spoolman.status()
 }
 
 func (s *Server) spoolmanSpools(ctx context.Context, includeArchived bool) ([]SpoolView, error) {
-	return nil, errSpoolmanOff
+	snap, err := s.spoolman.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	lib, _ := s.libraryDocument()
+	slots := s.spoolSlots(lib)
+	out := []SpoolView{}
+	for _, sp := range snap.spools {
+		if includeArchived || !sp.Archived {
+			out = append(out, s.spoolView(sp, snap, lib, slots))
+		}
+	}
+	return out, nil
 }
 
 func (s *Server) spoolmanSpool(ctx context.Context, id int) (*SpoolView, error) {
-	return nil, errSpoolmanOff
+	snap, err := s.spoolman.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	var found *spoolmanSpool
+	for i := range snap.spools {
+		if snap.spools[i].ID == id {
+			found = &snap.spools[i]
+		}
+	}
+	if found == nil {
+		if found, err = s.spoolman.fetchSpool(ctx, id); err != nil {
+			return nil, err
+		}
+		if snap, err = s.spoolman.snapshot(); err != nil {
+			return nil, err
+		}
+	}
+	lib, _ := s.libraryDocument()
+	view := s.spoolView(*found, snap, lib, s.spoolSlots(lib))
+	return &view, nil
 }
 
 func (s *Server) spoolmanUse(ctx context.Context, id int, grams float64) error {
-	return errSpoolmanOff
+	client, err := s.spoolman.session()
+	if err != nil {
+		return err
+	}
+	var updated spoolmanSpool
+	if err := client.call(ctx, "PUT", fmt.Sprintf("spool/%d/use", id), map[string]any{"use_weight": grams}, &updated); err != nil {
+		var se *spoolmanError
+		if errors.As(err, &se) && se.Status == 404 {
+			return errSpoolNotFound
+		}
+		return err
+	}
+	s.spoolman.storeSpool(updated)
+	return nil
 }
 
 func (s *Server) spoolmanSetLocation(ctx context.Context, id int, location string) error {
-	return errSpoolmanOff
+	client, err := s.spoolman.session()
+	if err != nil {
+		return err
+	}
+	var updated spoolmanSpool
+	if err := client.call(ctx, "PATCH", fmt.Sprintf("spool/%d", id), map[string]any{"location": strings.TrimSpace(location)}, &updated); err != nil {
+		var se *spoolmanError
+		if errors.As(err, &se) && se.Status == 404 {
+			return errSpoolNotFound
+		}
+		return err
+	}
+	s.spoolman.storeSpool(updated)
+	return nil
 }
 
 func (s *Server) spoolmanLibraryFilament(ctx context.Context, filamentID int) (string, error) {
-	return "", errSpoolmanOff
+	linked := func() (string, error) {
+		snap, err := s.spoolman.snapshot()
+		if err != nil {
+			return "", err
+		}
+		link, ok := snap.links[strconv.Itoa(filamentID)]
+		if !ok {
+			return "", nil
+		}
+		lib, err := s.libraryDocument()
+		if err != nil {
+			return "", err
+		}
+		if f := lib.Filaments[link.Filament]; f != nil && (f.Live() || f.Archived.OperationID != "spoolman") {
+			return f.ID, nil
+		}
+		return "", nil
+	}
+	if id, err := linked(); err != nil || id != "" {
+		return id, err
+	}
+	if _, err := s.spoolman.filament(ctx, filamentID); err != nil {
+		return "", err
+	}
+	_, errs := s.spoolman.syncLibrary(ctx, filamentID, true)
+	id, err := linked()
+	if err == nil && id == "" {
+		err = errors.New("Couldn't make a library profile for that Spoolman filament: " + strings.Join(errs, "; "))
+	}
+	return id, err
 }
