@@ -13,7 +13,7 @@ export function install() {
   const chat = { id: 'c1', title: 'Testwürfel', created: Date.now() / 1000 - 600, updated: Date.now() / 1000 - 60, busy: false, project: { id: 'p1', name: 'Halterungen' } };
   const items: Item[] = [
     { id: 'u1', role: 'user', text: 'Mach mir einen Würfel 20×20×15 mm', files: [], at: chat.created },
-    { id: 'a1', role: 'assistant', at: chat.created, done: true, refs: {}, cost: 0.04, parts: [
+    { id: 'a1', role: 'assistant', at: chat.created, done: true, refs: {}, parts: [
       { type: 'tool', id: 't1', name: 'Bash', input: '{"command":"printkit export models/wuerfel.py"}', status: 'done', output: 'models/wuerfel.stl' },
       { type: 'text', text: 'Hier ist der **Würfel**:\n\n![Würfel](models/wuerfel.stl)\n\nDateien: [wuerfel.step](models/wuerfel.step)' },
     ] },

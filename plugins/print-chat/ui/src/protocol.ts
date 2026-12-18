@@ -41,7 +41,6 @@ export type AssistantItem = {
   at: number;
   done: boolean;
   error?: string;
-  cost?: number;
 };
 export type SystemItem = { id: string; role: 'system'; text: string; level: 'info' | 'error'; at: number };
 export type Item = UserItem | AssistantItem | SystemItem;

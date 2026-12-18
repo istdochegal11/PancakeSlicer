@@ -312,7 +312,6 @@ class Turn:
 
     def result(self, msg):
         self.item["done"] = True
-        self.item["cost"] = msg.total_cost_usd
         self.session_id = msg.session_id or self.session_id
         if msg.is_error:
             reason = msg.result or "; ".join(str(e) for e in (msg.errors or [])) or msg.subtype

@@ -20,7 +20,6 @@ const groups = computed<Group[]>(() => {
   });
   return out;
 });
-const cost = computed(() => (props.item.cost ? `${props.item.cost.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $` : ''));
 </script>
 
 <template>
@@ -33,7 +32,6 @@ const cost = computed(() => (props.item.cost ? `${props.item.cost.toLocaleString
       </div>
     </template>
     <p v-if="item.error" class="error">{{ item.error }}</p>
-    <div v-if="item.done && cost" class="meta muted small">{{ cost }}</div>
   </div>
 </template>
 
@@ -41,5 +39,4 @@ const cost = computed(() => (props.item.cost ? `${props.item.cost.toLocaleString
 .assistant { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .tools { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .error { margin: 0; color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--bg)); border-radius: 8px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.meta { align-self: flex-start; }
 </style>
