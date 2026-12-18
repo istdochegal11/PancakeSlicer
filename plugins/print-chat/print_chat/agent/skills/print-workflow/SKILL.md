@@ -6,7 +6,7 @@ description: Slice, check and send a model to a printer with PancakeSlicer (prof
 # Print workflow
 
 ## 1. Pick printer, configuration and profiles
-- `printkit printers` (add `--details` for live state, loaded filament, printer.cfg nozzle sizes). Several configurations with the same address are one physical device.
+- MCP `list_printers` and `printer_status` show live state, loaded filaments, and per-extruder nozzle sizes (`sync_nozzles` keeps the saved profile up to date automatically). `printkit printers --details` is only needed if you want raw `printer.cfg` details.
 - What is loaded where and how much is left: MCP `printer_slots` (see the `spools` skill). Pick filaments by colour/material from the loaded spools.
 - Choose the configuration that matches the nozzle/toolhead the user wants. Respect the user's own instructions in the system prompt about toolheads and nozzles.
 - Use exact profile names: MCP `list_printers`, `list_profiles` (processes, filaments, methods). Look up setting keys with `profile_search` kind=settings before overriding anything; never invent keys.
@@ -16,16 +16,17 @@ description: Slice, check and send a model to a printer with PancakeSlicer (prof
 - Flat side down, overhangs over 45° only where supports are acceptable, long thin parts lying down.
 
 ## 3. Slice
-- MCP `slice_model` with printer, process, filaments, optional `settings` overrides and method (non-planar methods only when asked or clearly useful).
+- MCP `slice_model` with printer, process, slot/slots or filaments, optional `settings` overrides (process, filament, and machine keys all work here) and method (non-planar methods only when asked or clearly useful).
 - Always run `slice_inspect` afterwards and fix what it reports: floating islands or unsupported overhangs (supports, orientation), too short layer times on small parts (min layer time, cooling), adhesion (brim), temperature mismatches.
+- To verify applied slicer values (e.g. `layer_height`, `filament_max_volumetric_speed`, `nozzle_temperature`, `outer_wall_speed`), call MCP `get_job` with `settings=[...]` instead of grepping G-code.
 - `slice_render` (sheet, or a single layer) to look at critical layers yourself.
 - Typical overrides: `enable_support`, `support_type`, `brim_type`/`brim_width`, `sparse_infill_density`, `wall_loops`, `layer_height`. Check names with `profile_search`.
 
 ## 4. Preflight and send
-- MCP `filament_check` with the job, printer and the head map you will send: stop on `short`, ask on `tight`.
-- MCP `printer_preflight` with the job: printer online and idle, no errors, loaded material matches, camera picture shows an empty bed. Stop and ask if the bed is not clear or the material does not match.
+- MCP `printer_preflight` with the job first: printer online and idle, no errors, loaded material matches, camera picture shows an empty bed. On Snapmaker U1 it also returns the loaded heads and the suggested filament-to-head `map`. Stop and ask if the bed is not clear or the material does not match.
+- MCP `filament_check` with the job, printer and the `map` from `printer_preflight`: stop on `short`, ask on `tight`.
 - Bambu: the server checks nozzle and AMS mapping itself.
-- Snapmaker U1: `printer_preflight` shows the loaded heads and a suggested filament-to-head map; pass it to `send_job` as `map`. Usually only map to heads the user allows for that configuration.
+- Snapmaker U1: pass the suggested `map` from `printer_preflight` to `send_job` (or omit when slicing with `slot` on the intended head). Usually only map to heads the user allows for that configuration.
 - Other printers: MCP `send_job` with `confirm=true`.
 - Tell the user in one or two lines: printer, configuration, nozzle/toolhead, material, estimated time, anything risky.
 
