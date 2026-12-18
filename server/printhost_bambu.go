@@ -699,18 +699,20 @@ func bambuModel(product, code string) string {
 }
 
 type AMSTray struct {
-	Kind       string `json:"kind,omitempty"`
-	Extruder   *int   `json:"extruder,omitempty"`
-	ID         int    `json:"id"`
-	AMS        int    `json:"ams"`
-	Slot       int    `json:"slot"`
-	Type       string `json:"type"`
-	Color      string `json:"color"`
-	Name       string `json:"name,omitempty"`
-	FilamentID string `json:"filament_id,omitempty"`
-	Spool      string `json:"spool,omitempty"`
-	Remaining  *int   `json:"remaining,omitempty"`
-	Active     bool   `json:"active,omitempty"`
+	Kind       string   `json:"kind,omitempty"`
+	Extruder   *int     `json:"extruder,omitempty"`
+	ID         int      `json:"id"`
+	AMS        int      `json:"ams"`
+	Slot       int      `json:"slot"`
+	Type       string   `json:"type"`
+	Color      string   `json:"color"`
+	Name       string   `json:"name,omitempty"`
+	FilamentID string   `json:"filament_id,omitempty"`
+	Spool      string   `json:"spool,omitempty"`
+	SpoolID    *int     `json:"spool_id,omitempty"`
+	Remaining  *int     `json:"remaining,omitempty"`
+	RemainingG *float64 `json:"remaining_g,omitempty"`
+	Active     bool     `json:"active,omitempty"`
 }
 
 type bambuExternalTray struct {
