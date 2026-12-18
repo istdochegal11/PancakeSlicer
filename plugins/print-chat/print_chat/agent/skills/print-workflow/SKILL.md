@@ -26,7 +26,7 @@ description: Slice, check and send a model to a printer with PancakeSlicer (prof
 - MCP `filament_check` with the job, printer and the head map you will send: stop on `short`, ask on `tight`.
 - MCP `printer_preflight` with the job: printer online and idle, no errors, loaded material matches, camera picture shows an empty bed. Stop and ask if the bed is not clear or the material does not match.
 - Bambu: the server checks nozzle and AMS mapping itself.
-- Snapmaker U1 (Klipper/Moonraker, four toolheads): `send_job` has no head mapping and defaults to filament n -> toolhead n. When toolheads matter, get the plan with `GET $PANCAKE_URL/api/v1/jobs/<job_id>/send/u1?printer=<connection id>` (shows loaded heads, used filaments and a suggested map) and send with an explicit map: `POST $PANCAKE_URL/api/v1/jobs/<job_id>/send` with JSON `{"printer": "<connection id>", "head_map": [[filament_index, head_index], ...]}` (0-based). Only map to heads the user allows for that configuration.
+- Snapmaker U1: `printer_preflight` shows the loaded heads and a suggested filament-to-head map; pass it to `send_job` as `map`. Usually only map to heads the user allows for that configuration.
 - Other printers: MCP `send_job` with `confirm=true`.
 - Tell the user in one or two lines: printer, configuration, nozzle/toolhead, material, estimated time, anything risky.
 
