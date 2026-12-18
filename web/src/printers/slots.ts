@@ -8,32 +8,37 @@ import { useAskedValues, variantOf } from '../profiles/view';
 import { loadedLine, tuningFor } from '../catalog/read';
 import { valueAt } from '../multinozzle/config';
 import type { Tray } from './connections';
+import { spoolmanState, useSpoolman } from '../spoolman/api';
 
 export interface SlotReport {
   slot: string; label: string;
   tray: { type: string; colour: string; name: string; filament_id: string };
   remaining: number | null; spool: string | null;
   earlier?: string;
+  spool_id?: number; remaining_g?: number; spool_name?: string; low?: boolean;
 }
 export interface PrinterSlots { online: boolean; updated: string; slots: SlotReport[]; error?: string }
 
 export const slotOf = (t: Tray) => isExternalTray(t.id) ? t.extruder === undefined ? 'ext' : t.extruder === 0 ? 'ext.L' : 'ext.R' : `ams${t.ams}.${t.slot}`;
 
-const reportedProduct = (name: string) => name ? (/^bambu\b/i.test(name) ? name : `Bambu ${name}`) : '';
+const reportedProduct = (name: string, slot = '') => !name || /^head\d+$/.test(slot) ? name : /^bambu\b/i.test(name) ? name : `Bambu ${name}`;
 
-export function reportText(r: Pick<SlotReport, 'tray' | 'remaining'> | undefined): string {
+export function reportText(r: Pick<SlotReport, 'tray' | 'remaining'> & Partial<Pick<SlotReport, 'slot' | 'spool_name' | 'remaining_g'>> | undefined): string {
   if (!r || !r.tray.type) return 'Printer: empty';
-  const name = reportedProduct(r.tray.name) || `unknown filament (${r.tray.type})`;
+  const name = r.spool_name || reportedProduct(r.tray.name, r.slot) || `unknown filament (${r.tray.type})`;
   const colour = /^#[0-9a-f]{6}/i.test(r.tray.colour) ? colourName(r.tray.colour.slice(0, 7)) : '';
-  return `Printer: ${[name, colour, r.remaining != null && r.remaining >= 0 ? `${Math.min(100, r.remaining)}%` : ''].filter(Boolean).join(', ')}`;
+  const pct = r.remaining != null && r.remaining >= 0 ? `${Math.min(100, r.remaining)}%` : '';
+  return `Printer: ${[name, colour, r.remaining_g != null ? `${Math.round(r.remaining_g)} g${pct ? ` (${pct})` : ''}` : pct].filter(Boolean).join(', ')}`;
 }
 
 export function trayLibraryFilament(s: State, printer: string, r: SlotReport | undefined): string | undefined {
   if (!r?.tray.type) return undefined;
   if (r.earlier) return r.earlier;
+  const spool = r.spool_id ? spoolmanState().spools?.find((x) => x.id === r.spool_id)?.library_filament : undefined;
+  if (spool && s.records.filaments.some((f) => f.id === spool && !f.archived)) return spool;
   const live = s.records.filaments.filter((f) => !f.archived && f.product), id = r.tray.filament_id, variant = variantOf(s, printer).id;
   const byId = id ? live.find((f) => { const line = loadedLine('filaments', f.product); return !!line && tuningFor(line, variant)?.source.filament_id === id; }) : undefined;
-  const product = reportedProduct(r.tray.name);
+  const product = reportedProduct(r.tray.name, r.slot);
   return (byId ?? (product ? live.find((f) => f.product === product) : undefined))?.id;
 }
 
@@ -71,9 +76,9 @@ export async function rememberSpool(printer: string, slot: string, filament: str
 
 export function usePrinterSlots(printer: string | undefined): { slots?: PrinterSlots; error?: string; set(next: PrinterSlots): void } {
   const trays = useStore((s) => (printer ? JSON.stringify(s.printerConnections.status[printer]?.trays ?? null) : ''));
-  const library = useStore((s) => s.profileLibraryRevision);
+  const library = useStore((s) => s.profileLibraryRevision), spools = useSpoolman((s) => s.revision);
   const [state, setState] = useState<{ key: string; printer?: string; slots?: PrinterSlots; error?: string }>({ key: '' });
-  const key = `${printer}\n${trays}\n${library}`;
+  const key = `${printer}\n${trays}\n${library}\n${spools}`;
   useEffect(() => {
     if (!printer) return;
     let live = true;

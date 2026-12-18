@@ -1,7 +1,8 @@
 import { appUrl } from '../app-url';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { SEP } from '../separator';
-import { openLibrary } from '../navigation';
+import { openLibrary, openSpools } from '../navigation';
+import { useSpoolmanOn } from '../spoolman/api';
 import { useStore } from '../state/store';
 import { printerCover } from '../profiles/metadata';
 import { confirmDialog } from '../components/Ask';
@@ -259,7 +260,7 @@ export function DeviceView({ hidden = false }: { hidden?: boolean }) {
   const setups = records.filter((r) => !r.archived).map((r) => ({ key: r.id, name: r.name, vendor: r.vendor, model: r.model })).sort((a, b) => a.name.localeCompare(b.name));
   const printers = setups.map((setup) => ({ setup, connection: connections.connections.find((c) => c.printer === setup.key) }));
   const current = printers.find((p) => p.setup.key === selected) ?? printers[0];
-  const asked = useStore((s) => s.device);
+  const asked = useStore((s) => s.device), spoolman = useSpoolmanOn();
   useEffect(() => { if (asked.at && asked.printer) select(asked.printer); }, [asked.at]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!hidden) document.querySelector('.device-printer[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, [current?.setup.key, hidden]);
   return <main className="device-view" aria-label="Device" hidden={hidden}>
@@ -272,6 +273,7 @@ export function DeviceView({ hidden = false }: { hidden?: boolean }) {
       </button>;
     })}{!printers.length && <p className="device-muted">No printers yet</p>}</div>
       <div className="device-list-actions">{current && connections.enabled && <button type="button" className="btn" onClick={() => openConnection(current.setup.key)}>Connection</button>}
+        {spoolman && <button type="button" className="btn" onClick={openSpools}>Spools</button>}
         <button type="button" className="btn device-manage" onClick={() => openLibrary('machine')}>Manage printers</button></div></aside>
     {current?.connection ? <DevicePanel key={current.setup.key} connection={{ ...current.connection, name: current.setup.name }} model={current.setup.model || current.connection.model || ''} cover={printerCover(current.setup.vendor, {}, current.setup.model)} status={connections.status[current.setup.key]} live={connections.live} hidden={hidden} />
       : current ? <OfflinePanel key={current.setup.key} printer={current.setup.key} name={current.setup.name} cover={printerCover(current.setup.vendor, {}, current.setup.model)}/>

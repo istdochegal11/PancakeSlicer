@@ -1,0 +1,127 @@
+:where(.orca-parity) .spoolman-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+:where(.orca-parity) .modal .form-row.spoolman-status-row { min-height: auto; }
+:where(.orca-parity) .spool-amount { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; }
+:where(.orca-parity) .spool-amount > .text.num { flex: 0 1 88px; width: 88px; min-width: 56px; max-width: 88px; height: var(--h-field); text-align: right; font-variant-numeric: tabular-nums; }
+:where(.orca-parity) .spool-unit { color: var(--ink-3); font: var(--t-small); white-space: nowrap; }
+:where(.orca-parity) .spoolman-badge { display: inline-flex; align-items: center; height: 16px; margin-left: var(--s-2); padding: 0 var(--s-2); border: 1px solid var(--line-strong); border-radius: 8px; color: var(--ink-3); font: 600 10px/14px var(--font-ui); letter-spacing: .02em; vertical-align: middle; white-space: nowrap; }
+
+:where(.orca-parity) .spools { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-4) max(var(--s-4), env(safe-area-inset-right)) max(var(--s-5), env(safe-area-inset-bottom)) max(var(--s-4), env(safe-area-inset-left)); overflow: auto; background: var(--panel); container: spools / inline-size; }
+:where(.orca-parity) .spools > * { width: 100%; max-width: 1080px; margin-inline: auto; }
+:where(.orca-parity) .spools-off { display: grid; justify-items: start; gap: var(--s-3); padding: var(--s-6) 0; color: var(--ink-2); }
+:where(.orca-parity) .spools-off > p { margin: 0; }
+:where(.orca-parity) .spools-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+:where(.orca-parity) .spools-search { flex: 1 1 200px; min-width: 0; max-width: 320px; height: var(--h-field); }
+:where(.orca-parity) .spools-filter { flex: 0 1 150px; min-width: 0; }
+:where(.orca-parity) .spools-check { min-height: var(--h-control); white-space: nowrap; }
+:where(.orca-parity) .spools-count { margin-left: auto; color: var(--ink-3); font: var(--t-small); white-space: nowrap; }
+:where(.orca-parity) .spools-note { margin: 0; color: var(--ink-2); font: var(--t-small); }
+:where(.orca-parity) .spools-empty { display: flex; flex-direction: column; align-items: center; gap: var(--s-3); padding: var(--s-6) 0; color: var(--ink-3); }
+:where(.orca-parity) .spools-list { display: grid; gap: var(--s-2); margin: 0 auto; padding: 0; list-style: none; }
+
+:where(.orca-parity) .spool { min-width: 0; border: 1px solid var(--line); border-radius: var(--r-3); background: var(--surface); }
+:where(.orca-parity) .spool[data-open] { border-color: var(--line-strong); }
+:where(.orca-parity) .spool[data-archived] .spool-head { opacity: .65; }
+:where(.orca-parity) .spool-head { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(140px, 220px) minmax(0, 200px); align-items: center; gap: var(--s-2) var(--s-4); width: 100%; min-height: 52px; padding: var(--s-3) var(--s-4); border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+:where(.orca-parity) button.spool-head:hover { background: var(--hover); }
+:where(.orca-parity) .spool-swatch { flex: none; width: 28px; height: 28px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--swatch-ring); background: var(--sunken); }
+:where(.orca-parity) .spool-swatch.is-empty { box-shadow: none; border: 1px dashed var(--line-strong); background: none; }
+:where(.orca-parity) .spool-main { display: grid; min-width: 0; gap: 2px; }
+:where(.orca-parity) .spool-name { overflow: hidden; color: var(--ink); font: var(--t-label); text-overflow: ellipsis; white-space: nowrap; }
+:where(.orca-parity) .spool-sub, :where(.orca-parity) .spool-where { min-width: 0; overflow: hidden; color: var(--ink-3); font: var(--t-small); text-overflow: ellipsis; white-space: nowrap; }
+:where(.orca-parity) .spool-where { display: grid; gap: 2px; }
+:where(.orca-parity) .spool-where > * { overflow: hidden; text-overflow: ellipsis; }
+:where(.orca-parity) .spool-in { color: var(--ink-2); }
+:where(.orca-parity) .spool-stock { display: grid; gap: var(--s-2); min-width: 0; }
+:where(.orca-parity) .spool-left { display: flex; align-items: center; gap: var(--s-2); color: var(--ink-2); font: var(--t-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+:where(.orca-parity) .spool-tag { padding: 0 var(--s-2); border: 1px solid var(--line-strong); border-radius: 8px; color: var(--ink-3); font: 600 10px/14px var(--font-ui); }
+:where(.orca-parity) .spool-tag[data-tone=low] { border-color: var(--danger); color: var(--danger); }
+:where(.orca-parity) .spool-gauge { display: block; height: 4px; overflow: hidden; border-radius: 2px; background: var(--sunken); }
+:where(.orca-parity) .spool-gauge > span { display: block; height: 100%; border-radius: inherit; background: var(--success); }
+:where(.orca-parity) .spool[data-low] .spool-gauge > span { background: var(--danger); }
+:where(.orca-parity) .spool[data-low] .spool-left { color: var(--danger); }
+
+:where(.orca-parity) .spool-detail { display: grid; gap: var(--s-4); padding: var(--s-4); border-top: 1px solid var(--line); }
+:where(.orca-parity) .spool-adjust { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
+:where(.orca-parity) .spool-hint { flex-basis: 100%; margin: 0; color: var(--ink-3); font: var(--t-small); }
+:where(.orca-parity) .spool-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3) var(--s-4); }
+:where(.orca-parity) .spool-field { display: grid; gap: var(--s-2); min-width: 0; }
+:where(.orca-parity) .spool-field > span:first-child { color: var(--ink-2); font: var(--t-small); }
+:where(.orca-parity) .spool-field > :is(.text, .dropdown) { width: 100%; min-width: 0; }
+:where(.orca-parity) .spool-field > input.text { height: var(--h-field); }
+:where(.orca-parity) .spool-comment { grid-column: 1 / -1; }
+:where(.orca-parity) .spool-comment > textarea { min-height: 52px; padding: var(--s-2) var(--s-3); resize: vertical; font: var(--t-body); }
+:where(.orca-parity) .spool-facts { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-5); margin: 0; color: var(--ink-3); font: var(--t-small); }
+:where(.orca-parity) .spool-facts > dt { margin-right: calc(var(--s-5) * -1 + var(--s-2)); }
+:where(.orca-parity) .spool-facts > dd { margin: 0; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+:where(.orca-parity) .spool-buttons { display: flex; flex-wrap: wrap; gap: var(--s-3); }
+
+@container spools (max-width: 640px) {
+  :where(.orca-parity) .spool-head { grid-template-columns: 28px minmax(0, 1fr) minmax(96px, 128px); padding: var(--s-3); }
+  :where(.orca-parity) .spool-where { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 0 var(--s-3); }
+  :where(.orca-parity) .spool-where:empty { display: none; }
+  :where(.orca-parity) .spool-left { justify-content: flex-end; flex-wrap: wrap; }
+  :where(.orca-parity) .spool-fields { grid-template-columns: minmax(0, 1fr); }
+  :where(.orca-parity) .spool-detail { padding: var(--s-3); }
+  :where(.orca-parity) .spools-search { flex-basis: 100%; max-width: none; }
+  :where(.orca-parity) .spools-count { margin-left: 0; }
+}
+@media (pointer: coarse) {
+  :where(.orca-parity) .spool-head { min-height: 56px; }
+  :where(.orca-parity) .spools-check { min-height: 44px; }
+}
+
+:where(.orca-parity) .spf-body { gap: var(--s-3); }
+:where(.orca-parity) .spf-identity { display: flex; align-items: center; gap: var(--s-3); min-width: 0; }
+:where(.orca-parity) .spf-identity > span:last-child { display: grid; min-width: 0; }
+:where(.orca-parity) .spf-sub, :where(.orca-parity) .modal-body > p.spf-note, :where(.orca-parity) .spf-note { margin: 0; color: var(--ink-3); font: var(--t-small); }
+:where(.orca-parity) .spf-profile { width: 100%; height: var(--h-field); }
+:where(.orca-parity) .spf-group { display: grid; gap: var(--s-3); }
+:where(.orca-parity) .spf-group > .modal-group { margin: var(--s-2) 0 0; }
+:where(.orca-parity) .spf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: var(--s-2) var(--s-5); }
+:where(.orca-parity) .spf-field { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); min-width: 0; min-height: var(--h-control); }
+:where(.orca-parity) .spf-label { min-width: 0; color: var(--ink-2); }
+:where(.orca-parity) .spf-field .spool-amount > .text.num { flex-basis: 72px; width: 72px; }
+:where(.orca-parity) .spf-field .spool-amount > .spool-unit:last-child { min-width: 40px; }
+:where(.orca-parity) .spf-table { display: grid; gap: var(--s-2); }
+:where(.orca-parity) .spf-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; align-items: center; gap: var(--s-1) var(--s-2); }
+:where(.orca-parity) .spf-row > .text { width: 100%; min-width: 0; height: var(--h-field); }
+:where(.orca-parity) .spf-hint { grid-column: 1 / -1; margin-top: calc(var(--s-1) * -1); color: var(--ink-3); font: var(--t-small); }
+:where(.orca-parity) .spf-add { justify-self: start; display: inline-flex; align-items: center; gap: var(--s-2); }
+:where(.orca-parity) .spf-nozzle { display: grid; gap: var(--s-2); padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-3); }
+:where(.orca-parity) .spf-nozzle-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+:where(.orca-parity) .spf-loading { display: grid; gap: var(--s-3); }
+@media (max-width: 599px) {
+  :where(.orca-parity) .spf-row { grid-template-columns: minmax(0, 1fr) auto; }
+  :where(.orca-parity) .spf-row > .spf-value { grid-column: 1; grid-row: 2; }
+}
+
+:where(.orca-parity) .slot-spool { display: flex; align-items: center; gap: var(--s-2); min-width: 0; color: var(--ink-3); font: var(--t-small); }
+:where(.orca-parity) .slot-spool > .dropdown { flex: 1 1 auto; min-width: 0; }
+:where(.orca-parity) .slot-spool-left { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+:where(.orca-parity) .slot-spool-left[data-tone=low] { color: var(--danger); }
+:where(.orca-parity) .slot-spool-pick { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+:where(.orca-parity) .slot-spool-pick > .spool-swatch { width: 14px; height: 14px; }
+:where(.orca-parity) .slot-spool-pick > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.orca-parity) .slot-spool-sub { margin-left: auto; padding-left: var(--s-3); color: var(--ink-3); font: var(--t-small); white-space: nowrap; }
+
+:where(.orca-parity) .send-spools > li { flex-wrap: wrap; }
+:where(.orca-parity) .send-spool-text { min-width: 0; color: var(--ink-2); }
+:where(.orca-parity) .send-spool-text[data-tone=short] { color: var(--danger); }
+:where(.orca-parity) .send-spool-text[data-tone=tight] { color: var(--status-warn); }
+:where(.orca-parity) .spoolman-link { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--s-2) var(--s-3); padding-bottom: var(--s-3); color: var(--label); font: var(--t-small); }
+:where(.orca-parity) .spoolman-link .spoolman-badge { margin-left: 0; }
+
+:where(.orca-parity) .device-slot-grid[data-live] { grid-template-columns: minmax(40px, max-content) minmax(0, 1fr) minmax(0, 1.2fr); column-gap: var(--s-3); row-gap: var(--s-3); }
+:where(.orca-parity) .device-slot-live { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); min-width: 0; }
+:where(.orca-parity) .device-slot-report { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; max-width: 100%; overflow: hidden; color: var(--ink-3); font: var(--t-small); text-overflow: ellipsis; white-space: nowrap; }
+:where(.orca-parity) .device-slot-live > .slot-spool { flex: 1 1 180px; }
+@container device-slots (max-width: 559px) {
+  :where(.orca-parity) .device-slot-grid[data-live] { grid-template-columns: minmax(40px, max-content) minmax(0, 1fr); row-gap: var(--s-2); }
+  :where(.orca-parity) .device-slot-grid[data-live] .device-slot-live { grid-column: 2; margin-bottom: var(--s-2); }
+}
+:where(.orca-parity) .device-bar.device-bar-spool { margin-top: var(--s-2); }
+:where(.orca-parity) .device-bar-spool > .slot-spool { flex: 1 1 auto; }
+:where(.orca-parity) .device-bar-spool .dropdown { flex: 0 1 280px; }
+@media (max-width: 899px) {
+  :where(.orca-parity) .device-list > .device-list-actions { flex-direction: row; }
+}

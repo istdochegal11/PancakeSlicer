@@ -3,7 +3,7 @@ import { Skeleton } from '../components/Skeleton';
 import { savePreferences, usePreference } from '../saved-preferences';
 import { ProfileLibraryNotice } from '../components/ProfileLibraryNotice';
 import { RemovedElsewhere } from './RemovedElsewhere';
-import { useEffect, useId, useRef } from 'react';
+import { Suspense, useEffect, useId, useRef } from 'react';
 import { createSelection, reduceSelection, selectedVisible, type SelectionEvent } from './selection';
 import { findProfile, matchesProfile, profileKey } from './identity';
 import { FacetGroup, FacetsHead } from '../components/Facets';
@@ -50,12 +50,17 @@ import { filamentPlacements, placementText, useOnPrinter } from './on-printer';
 import { slotFilaments } from './slots';
 import { exportProfiles } from './library-io';
 import { removeFromLibrary, undoRemoval } from '../flow/library-removal';
+import { preloadable } from '../preloadable';
+import { useLinkedFilaments, useSpoolman } from '../spoolman/api';
+import '../spoolman/spoolman.css';
+const SpoolsView = preloadable(() => import('../spoolman/SpoolsView').then((m) => ({ default: m.SpoolsView })), { idle: false });
+const SpoolFilamentDialog = preloadable(() => import('../spoolman/SpoolFilamentDialog'), { idle: false });
 
 const TYPES: [PresetType, string][] = [['machine', 'Printers'], ['filament', 'Filaments'], ['process', 'Print settings']];
 const first = (value: unknown) => String(Array.isArray(value) ? value[0] ?? '' : value ?? '');
 const coverOf = (vendor: string, model: string) => vendor && model ? appUrl(`/profiles/${encodeURIComponent(vendor)}/${encodeURIComponent(model)}_cover.png`) : undefined;
 
-interface Item { base?:ProfileBase; key: string; name: string; mine: boolean; changed: number; slot?: number; record?: ProfileRecord; note: string; vendor: string; model:string; nozzle: string; nozzleSizes?: string[]; material: string; family?: string; cover?: string|null;reason?: string; problem?: string; meta?: string; fullName?: string; child?: boolean; config: Config; variants?: Item[]; catalog?: CatalogModel | CatalogEntry; loaded?: string; remaining?: number | null; pinned?: boolean }
+interface Item { spoolman?: boolean; base?:ProfileBase; key: string; name: string; mine: boolean; changed: number; slot?: number; record?: ProfileRecord; note: string; vendor: string; model:string; nozzle: string; nozzleSizes?: string[]; material: string; family?: string; cover?: string|null;reason?: string; problem?: string; meta?: string; fullName?: string; child?: boolean; config: Config; variants?: Item[]; catalog?: CatalogModel | CatalogEntry; loaded?: string; remaining?: number | null; pinned?: boolean }
 const COMMON_MATERIALS = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU'];
 const NOUNS: Record<PresetType,[string,string]> = {machine:['printer','printers'],filament:['filament','filaments'],process:['print setting','print settings']};
 const count = (n:number,[one,many]:[string,string]) => `${n} ${n === 1 ? one : many}`;
@@ -226,6 +231,8 @@ export function LibraryPage({ hidden }: { hidden: boolean }) {
   const pickerAdd=useRef<PresetType|null>(add ? initialType : null);
   const firstRequest=useRef(request),wanted=useRef<string|null>(null),[wantTick,setWantTick]=useState(0);
   useEffect(()=>{if(drill && mobilePane==='filters')mobileBack.current?.focus();},[mobilePane]);
+  const spoolman=useSpoolman(s=>!!(s.status?.configured || s.status?.connected)),linked=useLinkedFilaments();
+  const [spoolsOpen,setSpoolsOpen]=useState(!!request.spools),[spoolFilament,setSpoolFilament]=useState<number|null>(null),showSpools=spoolsOpen && spoolman;
   const [type, setType] = useState(initialType), [search, setSearch] = useState(''), [adding, setAdding] = useState(add), [addMenu, setAddMenu] = useState(false);
   const [vendorFilter,setVendorFilter] = useState<string[]>([]), [nozzleFilter,setNozzleFilter] = useState<string[]>([]), [materialFilter,setMaterialFilter] = useState<string[]>([]), [modelFilter,setModelFilter]=useState<string[]>([]), [loadedFilter,setLoadedFilter]=useState<string[]>([]);
   const [filtersOpen,setFiltersOpen]=useState(false);
@@ -283,7 +290,7 @@ export function LibraryPage({ hidden }: { hidden: boolean }) {
     const title=at && (scoped || models.length) ? i.name.slice(0,at.index) : i.name;
     const tag=at && !scoped && models.length ? models[0]+(models.length > 1 ? ` +${models.length-1}` : '') : '';
     const on=onPrinter.get(i.key);
-    return {...i,fullName:title === i.name ? undefined : i.name,name:title,note:i.mine ? '' : rowDetail(title,[{value:i.material},vendorField(i.vendor)],[group]),meta:[i.meta,tag].filter(Boolean).join(SEP) || undefined,
+    return {...i,spoolman:linked.has(i.key) || undefined,fullName:title === i.name ? undefined : i.name,name:title,note:i.mine ? '' : rowDetail(title,[{value:i.material},vendorField(i.vendor)],[group]),meta:[i.meta,tag].filter(Boolean).join(SEP) || undefined,
       ...(on ? {loaded:placementText(on)} : {})};
   };
   const groups=useMemo(():Group[]=>{
@@ -295,7 +302,7 @@ export function LibraryPage({ hidden }: { hidden: boolean }) {
       .map(([label,list])=>({key:label,label,rows:adding ? sortRows(list) : type === 'machine' ? sortRows(list.map(machineRow)) : type === 'filament' ? (adding ? sortRows(list.map(i=>filamentRow(i,label))) : sortRows(list.map(i=>filamentRow(i,label)))) : sortRows(list)}))];
     const mine=rows.filter(i=>i.record).map(i=>({...i,fullName:i.name,note:'',meta:undefined,dynamic:isDynamic(i.record)}));
     return [{key:'mine',label:'My profiles',rows:sortRows(mine)}];
-  },[matching,query,type,printer,onPrinter]);
+  },[matching,query,type,printer,onPrinter,linked]);
   const visible=useMemo(()=>unique(groups.flatMap(g=>g.rows)),[groups]);
   const matched=visible.filter(i=>!i.pinned).length;
   const [folds,setFolds]=useState<ReadonlyMap<string,boolean>>(()=>new Map(sessionFolds)),[searchFolds,setSearchFolds]=useState<ReadonlySet<string>>(new Set());
@@ -414,7 +421,7 @@ export function LibraryPage({ hidden }: { hidden: boolean }) {
     wanted.current = row?.key ?? (target || current(t) || null); setWantTick((n) => n + 1);
   };
   useEffect(()=>{if(!request || request === firstRequest.current)return;firstRequest.current=request;void leave(()=>{
-    setAdding(!!add);pickerAdd.current=add ? initialType : null;wanted.current=name ?? null;setWantTick(t=>t+1);pickType(initialType,name);setMobilePane(edit || stage || compare!==undefined?'detail':'list');});},[request]); // eslint-disable-line react-hooks/exhaustive-deps
+    setSpoolsOpen(!!request.spools);setAdding(!!add);pickerAdd.current=add ? initialType : null;wanted.current=name ?? null;setWantTick(t=>t+1);pickType(initialType,name);setMobilePane(edit || stage || compare!==undefined?'detail':'list');});},[request]); // eslint-disable-line react-hooks/exhaustive-deps
   const added = (n: string,targetType=type) => {setType(targetType); setAdding(false); setMobilePane('detail');setSearch(''); setVendorFilter([]); setNozzleFilter([]); setMaterialFilter([]); const p = findProfile(getState(), targetType, n); if(p) {const key = profileKey(p); const initial = createSelection(`profiles:owned:${targetType}`, [key]); setSelection(reduceSelection(initial,{type: 'CLICK',key})); setReveal({key});}};
   const consumeCopy=async(captured:CopyRequest,owns:()=>boolean)=>{
     const key=await captured.creation.commit();
@@ -553,9 +560,11 @@ export function LibraryPage({ hidden }: { hidden: boolean }) {
     if(act){event.preventDefault();act();}}}>
     <header className="pf-workspace-title">
       <h1>Library</h1>
-      <Segmented label="Profile type" value={type} options={TYPES.map(([id,label])=>({id,label}))} onChange={v=>void leave(()=>{setDrafts({});clearFilters();pickType(v as PresetType);})}/>
+      <Segmented label="Library section" value={showSpools ? 'spools' : type} options={[...TYPES.map(([id,label])=>({id,label})),...(spoolman ? [{id:'spools',label:'Spools'}] : [])]}
+        onChange={v=>v === 'spools' ? void leave(()=>{setDrafts({});setSpoolsOpen(true);}) : showSpools && v === type ? setSpoolsOpen(false) : void leave(()=>{setSpoolsOpen(false);setDrafts({});clearFilters();pickType(v as PresetType);})}/>
       <SettingsDetail compact/>
     </header>
+    {showSpools ? <Suspense fallback={null}><SpoolsView/></Suspense> : <>
     <ProfileLibraryNotice/>
     {!adding && <RemovedElsewhere type={type} onRestored={key=>dispatch({type:'CLICK',key})}/>}
     {pendingCopy && <div className="pf-copy-pending" role={pendingCopy.error ? 'alert' : 'status'}>
@@ -613,13 +622,14 @@ export function LibraryPage({ hidden }: { hidden: boolean }) {
         : adding ? addDetails
         : comparing ? <Compare type={type} names={selectedItems.map(i => i.key)} titles={selectedItems.map(i => i.name)} close={() => setCompareHidden(selectionKey)}/>
         : removedView && item?.record ? <RemovedDetails key={item.key} type={type} record={item.record}/>
-        : item?.record ? editor
+        : item?.record ? <>{type === 'filament' && linked.get(item.key) && <div className="spoolman-link" role="note"><span><span className="spoolman-badge">Spoolman</span> {linked.get(item.key)!.name} keeps these values in sync.</span><button type="button" className="more-toggle" onClick={()=>setSpoolFilament(linked.get(item.key)!.id)}>Edit in Spoolman</button></div>}{editor}</>
         : bulk ? <section className="pf-bulk-summary"><strong>{count(selected.length,nouns)} selected</strong><div className="pf-bulk-actions">{bulkActions}</div></section>
         : <p className="opt-note pf-detail-empty">{order.length ? `Pick a ${nouns[0]} to check out its settings.` : type === 'process' ? 'Import a print profile, or save one straight from Print settings in Prepare!' : `Add a ${typeLabel} to see its settings here!`}</p>}
       </div></div>
 
       {contextMenu && <ActionMenu label="Profile actions" at={contextMenu} returnFocus={contextMenu.anchor} onClose={()=>setContextMenu(null)} items={[...(selected.length === 1 && selectedItems[0]?.record ? [{label:'Rename',action:()=>requestRename(selectedItems[0].key),shortcut:'F2'}] : []),...(canCompare && !comparing ? [{label:'Compare',action:()=>setCompareHidden(null)}] : []),{label:'Export',output:true,action:()=>void exportSelected()},{label:'Delete',action:()=>void deleteSelected(),shortcut:'Delete'}]}/>}
       {bulkError && <div className="pf-editor-error" role="alert">{bulkError}</div>}
-    </div>
+    </div></>}
+    {spoolFilament !== null && <Suspense fallback={null}><SpoolFilamentDialog id={spoolFilament} close={()=>setSpoolFilament(null)}/></Suspense>}
   </section>;
 }

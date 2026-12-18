@@ -27,6 +27,7 @@ import { printerCapabilities } from '../printers/capabilities';
 import { noticeSend, openDevice, sendOutcome } from '../printers/sendOutcome';
 import '../printers/printers.css';
 import { slotFilaments } from '../profiles/slots';
+import { SpoolCheckNotes, useSpoolCheck } from '../spoolman/FilamentCheck';
 
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const errorText = (e: unknown) => sentence(e instanceof Error ? e.message : String(e));
@@ -142,6 +143,8 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     return () => { live = false; };
   }, [snapmakerU1, jobId, jobReady, printer, u1Refresh]);
   const u1Warnings = u1Plan ? u1HeadWarnings(u1Plan, headMap) : [];
+  const u1Heads = u1Plan ? u1Plan.filaments.filter((f) => f.used && headMap[f.filament] != null).map((f): [number, number] => [f.filament, headMap[f.filament]]) : null;
+  const spoolCheck = useSpoolCheck(jobReady ? jobId ?? undefined : undefined, printer, u1Heads, snapmakerU1 && !u1Plan && !u1Error);
   const trayOf = (row: SendPlanSlot | undefined) => row?.tray ? trays?.find((t) => slotOf(t) === row.tray) : undefined;
   const shown = useMemo(() => (plan ?? []).map((row) => trayOf(row)?.id ?? -1), [plan, trays]); // eslint-disable-line react-hooks/exhaustive-deps
   const where = (row: SendPlanSlot) => { const t = trayOf(row); return t && trays ? trayCode(t, trays) : row.tray ?? ''; };
@@ -177,6 +180,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
     if (!jobId) return;
     if (start && warnings.length && !await confirmDialog('Check printer setup', warnings.join('\n'), ['Print anyway', 'Cancel'])) return;
     if (start && u1Warnings.length && !await confirmDialog('Check toolheads', u1Warnings.join('\n'), ['Print anyway', 'Cancel'])) return;
+    if (start && spoolCheck.short.length && !await confirmDialog('Not enough filament', spoolCheck.short.join('\n'), ['Print anyway', 'Cancel'])) return;
     if (start && mismatched.length && !await confirmDialog('Print from these trays?', mismatched.map((row) =>
       `Filament ${row.filament} (${where(row)}): the printer reports ${row.reported!.type} there; this print expects ${row.expected.type || 'another material'}.`).join('\n'), ['Print anyway', 'Cancel'])) return;
     const options = elegoo ? { bed_leveling: leveling, timelapse }
@@ -291,6 +295,7 @@ function SendView({ close, printer, head, edit }: { close: () => void; printer: 
       )}
       {materialBlocks.map((row) => <div key={row.message} className="warning-text" role="alert">{row.message}</div>)}
       {warnings.map((warning) => <div key={warning} className="warning-text">{warning}</div>)}
+      <SpoolCheckNotes lines={spoolCheck}/>
       {running && <p className="send-note" role="status">{connection.name} is {status!.state === 'paused' ? 'paused mid-print' : 'printing'}. You can start a new print once it finishes, or use Upload only right now.</p>}
       {error && <div role="alert" className="warning-text">{sentence(error)}</div>}
     </ModalBody>

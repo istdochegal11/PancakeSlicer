@@ -12,6 +12,9 @@ import { pickSlotFilament, reportedUnits, setupOf } from './device-slots';
 import { NozzleBar } from './DeviceSlots';
 import { feedOf } from './feeds';
 import { materialNote, mismatch, slotOf, trayLibraryFilament, useFilamentType, usePrinterSlots, type SlotReport } from './slots';
+import { useSpoolmanOn } from '../spoolman/api';
+import { SlotSpool } from '../spoolman/SlotSpool';
+import '../spoolman/spoolman.css';
 
 interface Choice { key: string; name: string; type: string }
 interface Group { key: string; label: string; where(tray: Tray): string; trays: Tray[] }
@@ -75,7 +78,7 @@ export function AmsCard({ printer, model, trays, busy, act }: { printer: string;
   const colours = useStore((s) => (setupOf(s, printer)?.slots ?? []).map((_, i) => slotColour(s, i, printer)).join(',')).split(',');
   const filaments = useStore((s) => s.records.filaments), reads = useStore((s) => s.catalogReads);
   const choices = useMemo(() => filaments.filter((f) => !f.archived).map((f): Choice => ({ key: f.id, name: f.name, type: profileInfo(getState(), 'filament', f.id).entry?.type ?? '' })).sort((a, b) => a.name.localeCompare(b.name)), [filaments, reads]);
-  const [choosing, setChoosing] = useState(false);
+  const [choosing, setChoosing] = useState(false), spoolman = useSpoolmanOn();
   const groups = groupsOf(trays, model), shown = groups.flatMap((g) => g.trays.map((tray) => ({ tray, where: g.where(tray) })));
   const [picked, pick] = useState(() => (shown.find((x) => x.tray.active) ?? shown[0])?.tray.id);
   const current = shown.find((x) => x.tray.id === picked) ?? shown[0];
@@ -90,6 +93,8 @@ export function AmsCard({ printer, model, trays, busy, act }: { printer: string;
       {g.trays.map((tray) => <Tile key={tray.id} printer={printer} tray={tray} where={g.where(tray)} slot={slotAt(tray)} colour={colourOf(tray)} chosen={chosenOf(tray)} name={choices.find((c) => c.key === chosenOf(tray))?.name}
         selected={tray.id === current?.tray.id} select={() => pick(tray.id)} />)}</div>)}</Strip>
     {current && <SlotBar key={current.tray.id} printer={printer} tray={current.tray} where={current.where} slot={slotAt(current.tray)} report={reportOf(current.tray)} chosen={chosenOf(current.tray)} choices={choices} busy={busy || choosing} choose={choose(current.tray)} />}
+    {current && spoolman && <div className="device-bar device-bar-spool" role="group" aria-label={`${current.where} spool`}><strong className="device-bar-where">Spool</strong>
+      <SlotSpool printer={printer} slot={slotOf(current.tray)} where={current.where} report={reportOf(current.tray)} disabled={busy} onSlots={reports.set}/></div>}
   </section>;
 }
 
