@@ -9,12 +9,14 @@ import secrets
 import shutil
 import threading
 import time
+import urllib.error
 from pathlib import Path
 from urllib.parse import unquote
 
 from orca import _runtime
 
 from .environment import DEFAULT_SETTINGS, PACKAGE_DIR, Environment, describe_printers
+from . import waits
 from .printkit import printables
 from .prompts import build_system_prompt
 
@@ -33,6 +35,7 @@ MAX_INLINE_PDF = 24 * 1024 * 1024
 MAX_UPLOAD = 1024 * 1024 * 1024
 SAVE_EVERY = 2.0
 PRINTERS_TTL = 60
+WAIT_TICK = 2.0
 
 
 def now():
@@ -162,6 +165,9 @@ class Controller:
         self.printables = printables.Auth(self.env.printables_auth, self.env.printables_access)
         self.printables_login = None
         self.printables_busy = None
+        self.wait_next = {}
+        self.wait_last = {}
+        self.wait_error = {}
 
     def start(self):
         self.thread.start()
@@ -230,6 +236,9 @@ class Controller:
             self._start_setup()
         self.loop.create_task(self._autosave())
         self.loop.create_task(self._printables_refresh_loop())
+        for chat_id in await asyncio.to_thread(self._waiting_chats):
+            self._load(chat_id)
+        self.loop.create_task(self._wait_loop())
 
     async def _shutdown(self):
         self.env.cancel()
@@ -447,6 +456,8 @@ class Controller:
             self.loop.create_task(self._segment_end(ev))
         elif kind == "turn.end":
             self.loop.create_task(self._turn_end(ev))
+        elif kind == "call":
+            self.loop.create_task(self._worker_call(ev))
 
     async def _finish_item(self, chat, item_id):
         item = chat.find(item_id)
@@ -682,7 +693,7 @@ class Controller:
         elif t == "chat.new":
             await self._refresh_project()
             chat = self._new_chat(msg.get("project", True) is not False)
-            self.post({"t": "chat", "chat": chat.summary(), "items": [], "req": str(msg.get("req") or "")})
+            self.post({"t": "chat", "chat": chat.summary(), "items": [], "waits": [], "req": str(msg.get("req") or "")})
             self.post({"t": "chats", "chats": self._list_chats()})
         elif t == "chat.open":
             chat = self._load(msg.get("chat"))
@@ -690,7 +701,7 @@ class Controller:
                 self.post({"t": "toast", "level": "error", "text": "Chat nicht gefunden."})
                 self.post({"t": "chats", "chats": self._list_chats()})
                 return
-            self.post({"t": "chat", "chat": chat.summary(), "items": chat.data.get("items", [])})
+            self.post({"t": "chat", "chat": chat.summary(), "items": chat.data.get("items", []), "waits": self._wait_views(chat)})
         elif t == "chat.delete":
             chat_id = str(msg.get("chat") or "")
             if CHAT_ID.match(chat_id):
@@ -723,6 +734,10 @@ class Controller:
                 self.post({"t": "chats", "chats": self._list_chats()})
         elif t == "send":
             await self._send(msg)
+        elif t == "wait.cancel":
+            chat = self._load(msg.get("chat"))
+            if chat:
+                self._wait_remove(chat, str(msg.get("id") or ""))
         elif t == "interrupt":
             chat_id = str(msg.get("chat") or "")
             if self.worker and self.worker.returncode is None:
@@ -929,10 +944,13 @@ class Controller:
         if not text.strip() and not files:
             return
         user_item = {"id": "u-" + secrets.token_hex(6), "role": "user", "text": text, "files": files, "at": now()}
-        chat.upsert(user_item)
         if not chat.data.get("title"):
             title = re.sub(r"\s+", " ", text).strip() or (files[0]["name"] if files else "Neuer Chat")
             chat.data["title"] = title[:60] + ("…" if len(title) > 60 else "")
+        await self._start_turn(chat, user_item, steer, lambda: self._content(chat, text, files))
+
+    async def _start_turn(self, chat, user_item, steer, make_content):
+        chat.upsert(user_item)
         self.post({"t": "item", "chat": chat.id, "item": user_item})
         item_id = "a-" + secrets.token_hex(6)
         pending = {"id": item_id, "role": "assistant", "parts": [], "refs": {}, "at": now(), "done": False}
@@ -947,7 +965,7 @@ class Controller:
             await self._refresh_printables()
             settings = self.settings()
             printers = await self._printers(settings)
-            content = await asyncio.to_thread(self._content, chat, text, files)
+            content = await asyncio.to_thread(make_content)
             agent = self.env.agent_env(settings)
             op = {
                 "op": "turn",
@@ -1067,3 +1085,182 @@ class Controller:
                 tmp.unlink()
             except OSError:
                 pass
+
+    def _waiting_chats(self):
+        out = []
+        for entry in self.env.chats.iterdir():
+            if not CHAT_ID.match(entry.name):
+                continue
+            try:
+                data = json.loads((entry / "chat.json").read_text())
+            except (OSError, ValueError):
+                continue
+            if data.get("waits"):
+                out.append(entry.name)
+        return out
+
+    def _wait_views(self, chat):
+        return [waits.view(w, self.wait_last.get(w["id"]), self.wait_error.get(w["id"])) for w in chat.data.get("waits") or []]
+
+    def _post_waits(self, chat):
+        self.post({"t": "waits", "chat": chat.id, "waits": self._wait_views(chat)})
+
+    def _wait_forget(self, wait_id):
+        for d in (self.wait_next, self.wait_last, self.wait_error):
+            d.pop(wait_id, None)
+
+    def _wait_remove(self, chat, wait_id):
+        before = chat.data.get("waits") or []
+        kept = [w for w in before if w.get("id") != wait_id]
+        if len(kept) == len(before):
+            return False
+        chat.data["waits"] = kept
+        self._wait_forget(wait_id)
+        chat.dirty = True
+        chat.save()
+        self._post_waits(chat)
+        return True
+
+    async def _wait_fetch(self, w):
+        try:
+            return await asyncio.to_thread(self.env.api_get, waits.source_path(w), self.settings()), None, False
+        except urllib.error.HTTPError as exc:
+            return None, f"HTTP {exc.code}", exc.code in (400, 404, 410)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return None, str(exc) or type(exc).__name__, False
+
+    async def _worker_call(self, ev):
+        try:
+            ok, text = await self._wait_call(self._load(ev.get("chat")), str(ev.get("method") or ""), ev.get("args") or {})
+        except waits.WaitError as exc:
+            ok, text = False, str(exc)
+        except Exception as exc:
+            log.exception("worker call failed")
+            ok, text = False, f"{type(exc).__name__}: {exc}"
+        await self._write_worker({"op": "reply", "id": ev.get("id"), "ok": ok, "text": text})
+
+    async def _wait_call(self, chat, method, args):
+        if not chat or chat.deleted:
+            return False, "This chat no longer exists."
+        t = now()
+        items = chat.data.setdefault("waits", [])
+        if method == "wait.list":
+            if not items:
+                return True, "No pending waits."
+            return True, "\n".join(waits.listing(w, t, self.wait_last.get(w["id"]), self.wait_error.get(w["id"])) for w in items)
+        if method == "wait.cancel":
+            wait_id = str(args.get("id") or "")
+            if self._wait_remove(chat, wait_id):
+                return True, f"Cancelled {wait_id}."
+            return False, f"No pending wait with id {wait_id}."
+        if method != "wait.add":
+            return False, f"Unknown method {method}."
+        if waits.remaining(items) >= waits.MAX_ACTIVE:
+            raise waits.WaitError(f"This chat already has {waits.MAX_ACTIVE} pending waits; cancel one first.")
+        w = waits.build(args if isinstance(args, dict) else {}, t)
+        note = ""
+        if w["source"]["kind"] != "time":
+            data, error, fatal = await self._wait_fetch(w)
+            if fatal:
+                raise waits.WaitError(f"Cannot read {waits.source_path(w)}: {error}. Check the printer or slice id.")
+            if error:
+                if w["op"] == "changed":
+                    raise waits.WaitError(f"Cannot read the current value to compare against: {error}")
+                note = f" The first poll failed ({error}); it keeps trying."
+            else:
+                current = waits.lookup(data, w["field"])
+                if w["op"] == "changed":
+                    w["baseline"] = current
+                elif w["not_before"] <= t and waits.matches(w, current):
+                    raise waits.WaitError(f"The condition already holds now ({w['field']} = {json.dumps(current, ensure_ascii=False)}); nothing was registered.")
+                self.wait_last[w["id"]] = current
+                note = f" Current value: {json.dumps(current, ensure_ascii=False)}."
+                if current is None:
+                    note += f" The field {w['field']} is missing or empty in that JSON right now; check the path if that is unexpected."
+            self.wait_next[w["id"]] = max(t, w["not_before"]) + waits.POLL_SECONDS[w["source"]["kind"]]
+        if chat.deleted:
+            return False, "This chat no longer exists."
+        items = chat.data.setdefault("waits", [])
+        items.append(w)
+        chat.dirty = True
+        chat.save(force=True)
+        self._post_waits(chat)
+        kind = w["source"]["kind"]
+        when = f"fires in {round(w['at'] - t)} s" if kind == "time" else f"polls every {waits.POLL_SECONDS[kind]} s, expires in {round((w['expires'] - t) / 60)} min"
+        return True, f"Registered {w['id']} ({when}).{note} End your turn now; a new message arrives when it fires."
+
+    async def _wait_loop(self):
+        while not self.stopped:
+            await asyncio.sleep(WAIT_TICK)
+            try:
+                await self._check_waits()
+            except Exception:
+                log.exception("waits failed")
+
+    async def _check_waits(self):
+        polled = {}
+        for chat in list(self.chats.values()):
+            if chat.deleted or not chat.data.get("waits"):
+                continue
+            changed = False
+            for w in list(chat.data["waits"]):
+                if w.get("status") != "pending":
+                    continue
+                t = now()
+                kind = w["source"]["kind"]
+                if kind == "time":
+                    if t >= w["at"]:
+                        changed = self._wait_due(chat, w, "timer")
+                    continue
+                if t >= w["expires"]:
+                    changed = self._wait_due(chat, w, "timeout", self.wait_last.get(w["id"]), self.wait_error.get(w["id"]))
+                    continue
+                if t < w["not_before"] or t < self.wait_next.get(w["id"], 0):
+                    continue
+                self.wait_next[w["id"]] = t + waits.POLL_SECONDS[kind]
+                key = waits.source_path(w)
+                if key not in polled:
+                    polled[key] = await self._wait_fetch(w)
+                if chat.deleted:
+                    break
+                data, error, fatal = polled[key]
+                if error:
+                    if fatal:
+                        changed = self._wait_due(chat, w, "error", None, error)
+                    elif self.wait_error.get(w["id"]) != error:
+                        self.wait_error[w["id"]] = error
+                        changed = True
+                    continue
+                current = waits.lookup(data, w["field"])
+                if self.wait_last.get(w["id"]) != current or w["id"] in self.wait_error:
+                    self.wait_last[w["id"]] = current
+                    self.wait_error.pop(w["id"], None)
+                    changed = True
+                if waits.matches(w, current, w.get("baseline")):
+                    changed = self._wait_due(chat, w, "met", current)
+            if chat.deleted:
+                continue
+            if changed:
+                self._post_waits(chat)
+            await self._deliver_waits(chat)
+
+    def _wait_due(self, chat, w, outcome, value=None, detail=None):
+        w["status"] = "due"
+        w["fired"] = {"outcome": outcome, "value": value, "detail": detail, "at": now()}
+        chat.dirty = True
+        return True
+
+    async def _deliver_waits(self, chat):
+        if self.auth.get("state") != "signed_in" or self.setup.get("state") != "ready":
+            return
+        for w in [w for w in chat.data.get("waits") or [] if w.get("status") == "due"]:
+            if chat.deleted:
+                return
+            chat.data["waits"] = [x for x in chat.data.get("waits") or [] if x is not w]
+            self._wait_forget(w["id"])
+            chat.dirty = True
+            self._post_waits(chat)
+            item = {"id": "t-" + secrets.token_hex(6), "role": "trigger", "text": waits.fired_text(w), "wait": w["id"], "note": w["note"], "at": now()}
+            message = waits.agent_message(w, now())
+            steer = chat.busy and chat.id in self.pending_turns
+            await self._start_turn(chat, item, steer, lambda m=message: [{"type": "text", "text": m}])

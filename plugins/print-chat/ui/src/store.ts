@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
 import { send, uid, waitFor } from './orca';
-import type { AuthState, ChatSummary, Env, FromPlugin, Item, PrintablesState, ProjectRef, Settings, SetupState } from './protocol';
+import type { AuthState, ChatSummary, Env, FromPlugin, Item, PrintablesState, ProjectRef, Settings, SetupState, Wait } from './protocol';
 import { storageGet, storageSet } from './util';
 
 export type Toast = { id: number; level: 'info' | 'error'; text: string };
@@ -18,6 +18,7 @@ export const store = reactive({
   scope: (storageGet('print-chat:scope') === 'all' ? 'all' : 'project') as 'project' | 'all',
   current: '',
   items: [] as Item[],
+  waits: [] as Wait[],
   loadingChat: false,
   toasts: [] as Toast[],
 });
@@ -85,10 +86,11 @@ function upsertItem(item: Item) {
   else store.items.push(item);
 }
 
-function select(chat: ChatSummary, items: Item[]) {
+function select(chat: ChatSummary, items: Item[], waits: Wait[] = []) {
   upsertChat(chat);
   store.current = chat.id;
   store.items = items;
+  store.waits = waits;
   store.loadingChat = false;
   storageSet(LAST, chat.id);
 }
@@ -128,14 +130,17 @@ export function handle(m: FromPlugin) {
       if (m.req && pendingNew.has(m.req)) {
         pendingNew.delete(m.req);
         pendingOpen = '';
-        select(m.chat, m.items);
+        select(m.chat, m.items, m.waits);
       } else if (pendingOpen === m.chat.id) {
         pendingOpen = '';
-        select(m.chat, m.items);
+        select(m.chat, m.items, m.waits);
       } else upsertChat(m.chat);
       break;
     case 'item':
       if (m.chat === store.current) upsertItem(m.item);
+      break;
+    case 'waits':
+      if (m.chat === store.current) store.waits = m.waits;
       break;
     case 'busy': {
       const c = store.chats.find((x) => x.id === m.chat);
@@ -149,6 +154,7 @@ export function handle(m: FromPlugin) {
 function clearCurrent() {
   store.current = '';
   store.items = [];
+  store.waits = [];
   storageSet(LAST, null);
 }
 
@@ -156,7 +162,10 @@ export function openChat(id: string) {
   if (!id) return;
   pendingOpen = id;
   store.loadingChat = true;
-  if (store.current !== id) store.items = [];
+  if (store.current !== id) {
+    store.items = [];
+    store.waits = [];
+  }
   store.current = id;
   send({ t: 'chat.open', chat: id });
 }
@@ -194,4 +203,10 @@ export function renameChat(id: string, title: string) {
   const c = store.chats.find((x) => x.id === id);
   if (c) c.title = title;
   send({ t: 'chat.rename', chat: id, title });
+}
+
+export function cancelWait(id: string) {
+  if (!store.current) return;
+  store.waits = store.waits.filter((w) => w.id !== id);
+  send({ t: 'wait.cancel', chat: store.current, id });
 }

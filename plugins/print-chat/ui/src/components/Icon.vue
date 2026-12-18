@@ -23,6 +23,7 @@ const PATHS: Record<string, string> = {
   file: 'M6 3h8l4 4v14H6zM14 3v4h4',
   terminal: 'M4 5h16v14H4zM7 9l3 3-3 3M12 15h5',
   printer: 'M7 9V4h10v5M6 18H4v-8h16v8h-2M7 14h10v6H7z',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2',
   search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
   globe: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.5 3.5 5.5 3.5 9s-1 6.5-3.5 9c-2.5-2.5-3.5-5.5-3.5-9s1-6.5 3.5-9z',
   menu: 'M4 6h16M4 12h16M4 18h16',

@@ -43,7 +43,21 @@ export type AssistantItem = {
   error?: string;
 };
 export type SystemItem = { id: string; role: 'system'; text: string; level: 'info' | 'error'; at: number };
-export type Item = UserItem | AssistantItem | SystemItem;
+export type TriggerItem = { id: string; role: 'trigger'; text: string; wait: string; note: string; at: number };
+export type Item = UserItem | AssistantItem | SystemItem | TriggerItem;
+
+export type Wait = {
+  id: string;
+  text: string;
+  note: string;
+  status: 'pending' | 'due';
+  created: number;
+  at?: number;
+  not_before?: number;
+  expires?: number;
+  last?: unknown;
+  error?: string;
+};
 
 export type Settings = { instructions: string; model: string; token: string; cleanup_days: number };
 
@@ -68,6 +82,7 @@ export type ToPlugin =
   | { t: 'chat.project'; chat: string; bind: boolean }
   | { t: 'send'; chat: string; text: string; uploads: string[] }
   | { t: 'interrupt'; chat: string }
+  | { t: 'wait.cancel'; chat: string; id: string }
   | { t: 'upload.begin'; chat: string; uid: string; name: string; size: number }
   | { t: 'upload.chunk'; uid: string; seq: number; data: string }
   | { t: 'upload.end'; uid: string }
@@ -87,7 +102,8 @@ export type FromPlugin =
   | { t: 'auth'; auth: AuthState }
   | { t: 'setup'; setup: SetupState }
   | { t: 'chats'; chats: ChatSummary[] }
-  | { t: 'chat'; chat: ChatSummary; items: Item[]; req?: string }
+  | { t: 'chat'; chat: ChatSummary; items: Item[]; waits?: Wait[]; req?: string }
+  | { t: 'waits'; chat: string; waits: Wait[] }
   | { t: 'item'; chat: string; item: Item }
   | { t: 'busy'; chat: string; busy: boolean }
   | { t: 'upload.ready'; uid: string }

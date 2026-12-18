@@ -114,6 +114,10 @@ export function toolLabel(name: string, input: string): { label: string; detail:
     case 'TodoWrite': return { label: 'Aufgaben', detail: '', icon: 'check' };
     case 'Skill': return { label: 'Skill', detail: str(a.skill) || str(a.name), icon: 'spark' };
   }
+  if (name.startsWith('mcp__chat__wait_')) {
+    const label = { wait_register: 'Warten', wait_list: 'Wartende Trigger', wait_cancel: 'Warten abbrechen' }[name.slice('mcp__chat__'.length)] ?? name;
+    return { label, detail: clip(str(a.printer) || str(a.slice) || str(a.id) || str(a.note)), icon: 'clock' };
+  }
   if (name.startsWith('mcp__')) {
     const parts = name.split('__');
     return { label: parts.slice(2).join('__') || name, detail: parts[1] ?? '', icon: 'cube' };

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import stat
 import sys
 import time
@@ -22,7 +23,11 @@ from claude_agent_sdk import (
     ToolResultBlock,
     ToolUseBlock,
     UserMessage,
+    create_sdk_mcp_server,
+    tool,
 )
+
+import waits
 
 LOGIN_URL = re.compile(r"https://(?:claude\.ai|platform\.claude\.com|console\.anthropic\.com)/oauth/authorize\S*")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
@@ -33,6 +38,8 @@ INPUT_LIMIT = 6000
 FLUSH_EVERY = 0.15
 
 _out_lock = asyncio.Lock()
+CALLS = {}
+CALL_TIMEOUT = 30
 
 
 async def emit(obj):
@@ -45,6 +52,42 @@ async def emit(obj):
 def log(text):
     sys.stderr.write(text.rstrip() + "\n")
     sys.stderr.flush()
+
+
+async def call(chat, method, args):
+    rid = secrets.token_hex(8)
+    fut = asyncio.get_running_loop().create_future()
+    CALLS[rid] = fut
+    try:
+        await emit({"ev": "call", "id": rid, "chat": chat, "method": method, "args": args})
+        return await asyncio.wait_for(fut, CALL_TIMEOUT)
+    finally:
+        CALLS.pop(rid, None)
+
+
+def chat_server(chat):
+    async def run(method, args):
+        try:
+            reply = await call(chat, method, args or {})
+        except asyncio.TimeoutError:
+            reply = {"ok": False, "text": "The chat host did not answer in time."}
+        return {"content": [{"type": "text", "text": str(reply.get("text") or "")}], "is_error": not reply.get("ok")}
+
+    @tool("wait_register", waits.DESCRIPTION, waits.SCHEMA)
+    async def wait_register(args):
+        return await run("wait.add", args)
+
+    @tool("wait_list", "List this chat's pending wait triggers with their current values.", {"type": "object", "properties": {}})
+    async def wait_list(args):
+        return await run("wait.list", {})
+
+    @tool("wait_cancel", "Cancel a pending wait trigger by id.", {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]})
+    async def wait_cancel(args):
+        return await run("wait.cancel", args)
+
+    server = create_sdk_mcp_server("chat", tools=[wait_register, wait_list, wait_cancel])
+    server["alwaysLoad"] = True
+    return server
 
 
 def cli_path():
@@ -400,7 +443,7 @@ class Session:
             cwd=op["cwd"],
             permission_mode="bypassPermissions",
             system_prompt={"type": "preset", "preset": "claude_code", "append": op.get("system") or ""},
-            mcp_servers=op.get("mcp") or {},
+            mcp_servers={**(op.get("mcp") or {}), "chat": chat_server(self.chat)},
             setting_sources=["user"],
             skills="all",
             resume=op.get("session_id") or None,
@@ -572,6 +615,10 @@ class Worker:
             s = self.sessions.pop(op.get("chat"), None)
             if s:
                 await s.close(final=True)
+        elif kind == "reply":
+            fut = CALLS.get(op.get("id"))
+            if fut and not fut.done():
+                fut.set_result(op)
         elif kind == "ping":
             await emit({"ev": "pong"})
 

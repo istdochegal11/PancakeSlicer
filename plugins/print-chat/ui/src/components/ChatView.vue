@@ -4,6 +4,7 @@ import { isBusy, store } from '../store';
 import Composer from './Composer.vue';
 import Icon from './Icon.vue';
 import MessageList from './MessageList.vue';
+import WaitBar from './WaitBar.vue';
 
 const composer = ref<InstanceType<typeof Composer> | null>(null);
 const dragging = ref(0);
@@ -29,6 +30,7 @@ function drop(e: DragEvent) {
       <p class="muted">Lade ein Modell hoch, beschreibe ein Teil zum Konstruieren oder frag nach deinem Drucker.</p>
       <p v-if="store.project" class="project small"><Icon name="folder" :size="13" />Neue Chats gehören zum Projekt „{{ store.project.name }}“</p>
     </div>
+    <WaitBar v-if="store.current && store.waits.length" />
     <Composer ref="composer" />
     <div v-if="dragging" class="drop">
       <div class="drop-box"><Icon name="clip" :size="22" />Dateien hier ablegen</div>
