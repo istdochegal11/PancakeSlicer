@@ -34,14 +34,14 @@ RUN --mount=type=bind,from=published,source=/app/engine/resources/profiles,targe
 FROM ubuntu:26.10@sha256:262df65c0ec6bf8d9dcc87454f4330a05fae4b97825f45854af3b136666584c2 AS toolbox
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       bash coreutils findutils grep sed gawk diffutils ripgrep git curl ca-certificates file unzip zip procps \
-      tar gzip xz-utils bzip2 patch jq less libgl1 libx11-6 \
+      tar gzip xz-utils bzip2 patch jq less libgl1 libx11-6 libcairo2 \
     && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=bind,from=published,source=/,target=/published \
     set -eu; out=/toolbox; mkdir -p "$out/usr/bin"; \
     norm() { g=$(realpath -ms "$1"); case "$g" in /bin/*|/sbin/*|/lib/*|/lib64/*) echo "/usr$g" ;; *) echo "$g" ;; esac; }; \
     put() { g=$(norm "$1"); if [ -e "/published$g" ] || [ -L "/published$g" ]; then return 0; fi; if [ -e "$g" ] || [ -L "$g" ]; then [ -e "$out$g" ] || [ -L "$out$g" ] || cp -a --parents "$g" "$out"; fi; }; \
     chain() { f=$(norm "$1"); n=0; while [ "$n" -lt 16 ]; do put "$f"; [ -L "$f" ] || break; l=$(readlink "$f"); case "$l" in /*) f=$(norm "$l") ;; *) f="$(dirname "$f")/$l" ;; esac; n=$((n+1)); done; }; \
-    pkgs="libgl1 libglvnd0 libglx0 libx11-6 libx11-data libmagic-mgc git-man"; \
+    pkgs="libgl1 libglvnd0 libglx0 libx11-6 libx11-data libcairo2 libmagic-mgc git-man"; \
     for cmd in bash sh ls cat cp mv rm mkdir rmdir ln chmod chown touch head tail wc sort uniq cut tr tee date env sleep du df stat basename dirname \
                realpath readlink mktemp nproc id whoami uname timeout nohup comm paste split od yes expr seq md5sum sha256sum base64 printf test true false \
                find xargs grep egrep fgrep sed awk gawk diff cmp rg git curl file unzip zip tar gzip gunzip xz bzip2 patch jq less ps kill pgrep pkill which; do \
@@ -67,9 +67,9 @@ RUN --mount=type=bind,from=published,source=/,target=/published \
     done; \
     [ -e "$out/usr/bin/sh" ] || ln -s bash "$out/usr/bin/sh"; \
     rm -rf "$out/bin"; ln -s usr/bin "$out/bin"; \
-    test -x "$out/usr/bin/bash"; test -e "$out/usr/lib/$(uname -m)-linux-gnu/libGL.so.1"; ! test -e "$out/usr/lib/$(uname -m)-linux-gnu/libc.so.6"; \
+    test -x "$out/usr/bin/bash"; test -e "$out/usr/lib/$(uname -m)-linux-gnu/libGL.so.1"; test -e "$out/usr/lib/$(uname -m)-linux-gnu/libcairo.so.2"; ! test -e "$out/usr/lib/$(uname -m)-linux-gnu/libc.so.6"; \
     chroot_ok=1; for t in ls cat grep sed awk find git curl; do [ -e "$out/usr/bin/$t" ] || { echo "toolbox: missing $t"; chroot_ok=0; }; done; [ "$chroot_ok" = 1 ]
-RUN cp -a --parents /usr/lib/locale/C.utf8 /toolbox && test -e /toolbox/usr/lib/locale/C.utf8/LC_CTYPE
+RUN mkdir -p /toolbox/usr/lib/locale && cp -a /usr/lib/locale/C.utf8 /toolbox/usr/lib/locale/ && test -e /toolbox/usr/lib/locale/C.utf8/LC_CTYPE
 
 FROM ubuntu:26.10@sha256:262df65c0ec6bf8d9dcc87454f4330a05fae4b97825f45854af3b136666584c2 AS python
 ARG TARGETARCH

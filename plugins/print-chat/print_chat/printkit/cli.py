@@ -369,7 +369,8 @@ def cmd_image(args):
         print(target)
         _print(meta, args.json)
     elif act == "contour":
-        base, data = image.contour(args.file, args.output, args.px_per_mm, args.threshold, args.invert, args.simplify, args.min_area, args.margin)
+        base, data = image.contour(args.file, args.output, args.px_per_mm, args.threshold, args.invert, args.simplify, args.min_area, args.margin,
+                                   args.width, args.height, args.svg_mode)
         print(f"{base}.json\n{base}.svg\n{base}_overlay.png  (check this one: red lines are the detected outlines)")
         for i, sh in enumerate(data["shapes"][:12]):
             kind = " circle d=%s" % sh["circle"]["d"] if "circle" in sh else (" rectangle %s" % sh["rect"]["size"] if "rect" in sh else "")
@@ -465,7 +466,7 @@ def build_parser():
     i.add_argument("--px-per-mm", type=float, default=10.0)
     i.add_argument("-o", "--output")
     i.add_argument("--json", action="store_true")
-    i = isub.add_parser("contour", help="trace dark shapes on a light background into polygons (JSON, SVG, overlay PNG)")
+    i = isub.add_parser("contour", help="trace dark shapes on a light background, or the shapes of an SVG, into polygons in mm (JSON, SVG, overlay PNG)")
     i.add_argument("file")
     i.add_argument("-o", "--output", help="output base path without extension")
     i.add_argument("--px-per-mm", type=float, help="scale of the image (from rectify); without it coordinates are px")
@@ -474,6 +475,10 @@ def build_parser():
     i.add_argument("--simplify", type=float, default=0.2, help="polygon tolerance in mm (1.5 px without --px-per-mm)")
     i.add_argument("--min-area", type=float, default=4.0, help="ignore shapes smaller than this in mm²")
     i.add_argument("--margin", type=int, default=0, help="ignore a border of this many px (paper edges, shadows)")
+    i.add_argument("--width", type=float, help="SVG input: scale so the drawing is this wide in mm")
+    i.add_argument("--height", type=float, help="SVG input: scale so the drawing is this tall in mm")
+    i.add_argument("--svg-mode", choices=["silhouette", "dark"], default="silhouette",
+                   help="SVG input: silhouette = every filled shape as one outline; dark = only dark areas (details, inner lines)")
     s.set_defaults(fn=cmd_image)
 
     library.add_parser(sub)

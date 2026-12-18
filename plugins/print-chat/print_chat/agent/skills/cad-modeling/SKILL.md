@@ -17,7 +17,7 @@ Your job is to solve the user's actual problem, not to model the literal request
 0. Pick a concept (see above) and gather what exists for its sub-parts (see "Use what exists").
 1. For new geometry prefer a parametric script `models/<name>.py` with the important dimensions as named parameters at the top (mm), so changes are cheap. Assign the final object to `result` (a Part, or a dict of name -> Part for several bodies). For small edits to an existing mesh (a hole, a cut, scaling, merging with a downloaded part) a direct trimesh/manifold3d script is fine; pick whatever gets the best result fastest.
 2. `printkit export models/<name>.py` -> STEP, STL, 3MF next to the script, prints size, volume and validity (for mesh scripts, save the STL/3MF yourself).
-3. `printkit check models/<name>.stl` and `printkit render models/<name>.stl`, then Read the PNG and compare with the request. Fix and repeat until it is right.
+3. `printkit check models/<name>.stl` and `printkit render models/<name>.stl`, then Read the PNG and compare with the request. Fix and repeat until it is right. Renders are mainly for checking; the user usually sees the model best in the 3D viewer.
 4. Show it: `![<name>](models/<name>.stl)`. For changes keep the script, bump the version in the file name (`<name>_v2.py`), never overwrite something already shown.
 
 ## Use what exists
@@ -26,6 +26,7 @@ You do not have to design everything from scratch. For the whole part and for ev
   - Printables via `printkit library` (`model-libraries` skill): complete models, and proven sub-parts such as GoPro mounts, snap-fit lids, hinges, cable clips, threads, Gridfinity/Multiboard/Skadis interfaces, cases and holders for specific devices.
   - Web search and fetch: manufacturer datasheets, dimension drawings and official STEP/STL downloads (devices, PCBs like Raspberry Pi or ESP32 boards, fans, displays, motors, connectors, profiles), and standards (DIN/ISO sizes, VESA, rail and mount systems).
   - `bd_warehouse`: fasteners, threads, bearings, pipes, flanges, gears as parametric B-rep parts.
+  - Icons and SVGs: for parts based on an outline or a figurative shape, an existing SVG (emoji, icon, logo, silhouette) is often the fastest and best source. Download the SVG into `models/sources/<name>/` and trace it directly: `printkit image contour models/sources/<name>/icon.svg --height 80` gives polygons in mm with the drawing scaled to that size (`--width` instead; `--svg-mode dark` traces only dark areas such as eyes and inner lines, the default `silhouette` takes every filled shape as one outline). Read the overlay PNG, then smooth and build the part around the outline. Note the license (Twemoji CC-BY 4.0, OpenMoji CC-BY-SA 4.0, Noto Apache 2.0).
 - Inspiration: look at the photos of several existing solutions (`printkit library search --sheet`, `printkit library images`) to see how others solved mounting, assembly, print orientation and support, then design your own clean version.
 - Dimensions: take device and interface dimensions from datasheets or from downloaded models instead of guessing. Measure a mesh with trimesh: `mesh.bounds`, `mesh.extents`, `mesh.section(plane_origin=..., plane_normal=...)` for a cross-section at the height of an interface. Say where each critical dimension came from.
 - Components: download the part and build it into your model.

@@ -22,6 +22,10 @@ REQUIREMENTS = [
     "lxml",
     "networkx",
     "opencv-python-headless",
+    "resvg-py>=0.5,<0.6",
+    "cairosvg",
+    "shapely",
+    "rtree",
 ]
 
 DEFAULT_SETTINGS = {"instructions": "", "model": "", "token": "", "cleanup_days": 30}

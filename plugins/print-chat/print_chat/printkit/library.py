@@ -274,6 +274,29 @@ def _select(files, wanted, kind):
     return [f for f in files if f["kind"] == kind]
 
 
+def _quick_check(paths):
+    meshes = [p for p in paths if p.lower().rsplit(".", 1)[-1] in ("stl", "3mf", "obj")]
+    if not meshes:
+        return
+    try:
+        from .mesh import load_mesh
+    except ImportError:
+        return
+    for path in meshes:
+        try:
+            mesh = load_mesh(path)
+        except Exception as exc:
+            print(f"check {path}: could not load ({exc})")
+            continue
+        problems = []
+        if not mesh.is_watertight:
+            problems.append("not watertight")
+        bodies = len(mesh.split(only_watertight=False))
+        if bodies > 1:
+            problems.append(f"{bodies} separate bodies")
+        print(f"check {path}: " + (", ".join(problems) + " (see printkit check; not repaired)" if problems else "ok"))
+
+
 def cmd_download(args):
     client = _client()
     model = client.model(args.model)
@@ -282,7 +305,7 @@ def cmd_download(args):
         print(f"no {args.kind} files in this model; see printkit library show {model['id']}")
         return 1
     out = Path(args.output or f"models/printables/{_slug(model['id'], 'model')}-{_slug(model.get('slug'))}")
-    used, failed = set(), []
+    used, failed, saved = set(), [], []
     for f in files:
         name = pr.safe_filename(f["name"], f"file-{f['id']}")
         stem, dot, ext = name.rpartition(".")
@@ -296,6 +319,7 @@ def cmd_download(args):
         try:
             res = client.fetch(model, f, out / name)
             print(f"{res['path']}  ({_size(res['bytes'])}, {res['via']})")
+            saved.append(str(res["path"]))
         except pr.PrintablesError as exc:
             failed.append(f"{f['name']}: {exc}")
     if len(failed) < len(files):
@@ -305,6 +329,7 @@ def cmd_download(args):
         (out / "source.json").write_text(json.dumps(source, indent=1, ensure_ascii=False), encoding="utf-8")
     for line in failed:
         print(f"not downloaded: {line}")
+    _quick_check(saved)
     if failed:
         print(f"files page for the user: {pr.model_url(model['id'], model.get('slug'))}/files")
     return 1 if len(failed) == len(files) else 0

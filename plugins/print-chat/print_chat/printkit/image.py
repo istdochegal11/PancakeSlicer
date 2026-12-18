@@ -251,9 +251,56 @@ def detect_sheet(path, paper="a4", out=None, px_per_mm=10.0):
     return rectify(path, corners, size, out, px_per_mm)
 
 
-def contour(path, out=None, px_per_mm=None, threshold=None, invert=False, simplify_mm=0.2, min_area_mm2=4.0, margin_px=0):
+SVG_SUFFIXES = (".svg", ".svgz")
+SVG_RENDER_PX = 3000
+SVG_PAD_PX = 40
+
+
+def _svg(path, width_mm=None, height_mm=None, mode="silhouette"):
+    import io
+
+    import resvg_py
+    from PIL import Image
+
+    def render(**kw):
+        return Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_path=str(path), **kw)))).convert("RGBA")
+
+    natural = render()
+    big = render(width=SVG_RENDER_PX) if natural.width < SVG_RENDER_PX else natural
+    alpha = np.array(big)[:, :, 3]
+    ys, xs = np.nonzero(alpha > 8)
+    if not len(xs):
+        raise ValueError("the SVG renders empty: no filled shapes found")
+    x0, x1, y0, y1 = xs.min(), xs.max() + 1, ys.min(), ys.max() + 1
+    if width_mm:
+        px_per_mm = (x1 - x0) / float(width_mm)
+    elif height_mm:
+        px_per_mm = (y1 - y0) / float(height_mm)
+    else:
+        px_per_mm = big.width / natural.width * 96 / 25.4
+    white = Image.new("RGBA", big.size, (255, 255, 255, 255))
+    flat = np.array(Image.alpha_composite(white, big).convert("RGB"))
+    if mode == "silhouette":
+        gray = np.where(alpha > 127, 0, 255).astype(np.uint8)
+        flat = np.stack([gray] * 3, axis=-1)
+    crop = flat[y0:y1, x0:x1]
+    padded = np.pad(crop, ((SVG_PAD_PX, SVG_PAD_PX), (SVG_PAD_PX, SVG_PAD_PX), (0, 0)), constant_values=255)
+    return padded, px_per_mm
+
+
+def contour(path, out=None, px_per_mm=None, threshold=None, invert=False, simplify_mm=0.2, min_area_mm2=4.0, margin_px=0,
+            width_mm=None, height_mm=None, svg_mode="silhouette"):
     cv2 = _cv()
-    img = np.array(_load(path))
+    pad = 0
+    if Path(path).suffix.lower() in SVG_SUFFIXES:
+        img, px_per_mm = _svg(path, width_mm, height_mm, svg_mode)
+        pad = SVG_PAD_PX
+        if svg_mode == "silhouette" and threshold is None:
+            threshold = 128
+    else:
+        if width_mm or height_mm:
+            raise ValueError("--width/--height only apply to SVG input; use --px-per-mm for images")
+        img = np.array(_load(path))
     gray = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_RGB2GRAY), (5, 5), 0)
     if threshold is None:
         _, mask = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
@@ -276,9 +323,11 @@ def contour(path, out=None, px_per_mm=None, threshold=None, invert=False, simpli
     eps = (simplify_mm * px_per_mm) if px_per_mm else 1.5
     min_area_px = (min_area_mm2 * px_per_mm * px_per_mm) if px_per_mm else 50
 
+    top = H - pad
+
     def poly(c):
         approx = cv2.approxPolyDP(c, eps, True).reshape(-1, 2).astype(float)
-        return [[round(x * scale, 3), round((H - y) * scale, 3)] for x, y in approx]
+        return [[round((x - pad) * scale, 3), round((top - y) * scale, 3)] for x, y in approx]
 
     def fit(c):
         area = cv2.contourArea(c)
@@ -287,10 +336,10 @@ def contour(path, out=None, px_per_mm=None, threshold=None, invert=False, simpli
         out = {}
         if peri > 0 and 4 * math.pi * area / (peri * peri) > 0.88:
             d = 2 * math.sqrt(area / math.pi)
-            out["circle"] = {"center": [round(cx * scale, 3), round((H - cy) * scale, 3)], "d": round(d * scale, 3)}
+            out["circle"] = {"center": [round((cx - pad) * scale, 3), round((top - cy) * scale, 3)], "d": round(d * scale, 3)}
         (rx, ry), (rw, rh), angle = cv2.minAreaRect(c)
         if rw * rh > 0 and area / (rw * rh) > 0.95:
-            out["rect"] = {"center": [round(rx * scale, 3), round((H - ry) * scale, 3)], "size": [round(rw * scale, 3), round(rh * scale, 3)], "angle": round(-angle, 2)}
+            out["rect"] = {"center": [round((rx - pad) * scale, 3), round((top - ry) * scale, 3)], "size": [round(rw * scale, 3), round(rh * scale, 3)], "angle": round(-angle, 2)}
         return out
 
     shapes = []
@@ -308,14 +357,15 @@ def contour(path, out=None, px_per_mm=None, threshold=None, invert=False, simpli
             x, y, bw, bh = cv2.boundingRect(c)
             shapes.append({"outer": poly(c), "holes": holes, "area": round(cv2.contourArea(c) * scale * scale, 2),
                            "bbox": [round(bw * scale, 2), round(bh * scale, 2)],
-                           "bbox_min": [round(x * scale, 3), round((H - y - bh) * scale, 3)], **fit(c)})
+                           "bbox_min": [round((x - pad) * scale, 3), round((top - y - bh) * scale, 3)], **fit(c)})
     shapes.sort(key=lambda s: s["area"], reverse=True)
     base = out or _out(path, None, "contour", "")
     base = str(Path(base).with_suffix(""))
     Path(base).parent.mkdir(parents=True, exist_ok=True)
-    data = {"unit": unit, "y_axis": "up, origin at the bottom left of the image", "px_per_mm": px_per_mm, "shapes": shapes}
+    origin = "the bottom left of the drawing's bounding box" if pad else "the bottom left of the image"
+    data = {"unit": unit, "y_axis": f"up, origin at {origin}", "px_per_mm": round(px_per_mm, 4) if px_per_mm else None, "shapes": shapes}
     Path(base + ".json").write_text(json.dumps(data, indent=1))
-    width, height = mask.shape[1] * scale, H * scale
+    width, height = (mask.shape[1] - 2 * pad) * scale, (H - 2 * pad) * scale
     paths = []
     for s in shapes:
         for ring in [s["outer"]] + [h["points"] for h in s["holes"]]:
