@@ -40,15 +40,18 @@ button {
   gap: 6px;
   line-height: 1.2;
 }
-button:hover:not(:disabled) { background: var(--surface); }
 button:disabled { opacity: 0.5; cursor: default; }
 button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
 button.ghost { border-color: transparent; background: transparent; }
-button.ghost:hover:not(:disabled) { background: var(--surface-2); }
 button.icon { padding: 6px; border-color: transparent; background: transparent; }
-button.icon:hover:not(:disabled) { background: var(--surface-2); }
 button.danger { color: var(--danger); }
+@media (hover: hover) {
+  button:hover:not(:disabled) { background: var(--surface); }
+  button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
+  button.ghost:hover:not(:disabled), button.icon:hover:not(:disabled) { background: var(--surface-2); }
+}
+button:active:not(:disabled) { background: var(--surface-2); }
+button.primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--fg)); }
 
 input[type='text'], input[type='password'], input[type='number'], textarea, select {
   border: 1px solid var(--border);

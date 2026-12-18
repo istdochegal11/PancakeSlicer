@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { send } from '../orca';
 import { ensureChat, isBusy, store, toast } from '../store';
 import type { Upload } from '../uploads';
@@ -12,6 +12,19 @@ const text = ref('');
 const uploads = reactive<Upload[]>([]);
 const area = ref<HTMLTextAreaElement | null>(null);
 const picker = ref<HTMLInputElement | null>(null);
+const camera = ref<HTMLInputElement | null>(null);
+const touchQuery = window.matchMedia('(pointer: coarse)');
+const compactQuery = window.matchMedia('(pointer: coarse), (max-width: 600px)');
+const touch = ref(touchQuery.matches);
+const compact = ref(compactQuery.matches);
+const onTouch = () => (touch.value = touchQuery.matches);
+const onCompact = () => (compact.value = compactQuery.matches);
+touchQuery.addEventListener('change', onTouch);
+compactQuery.addEventListener('change', onCompact);
+onBeforeUnmount(() => {
+  touchQuery.removeEventListener('change', onTouch);
+  compactQuery.removeEventListener('change', onCompact);
+});
 let queue: Promise<void> = Promise.resolve();
 
 const busy = computed(() => isBusy());
@@ -19,7 +32,10 @@ const ready = computed(() => store.setup.state === 'ready');
 const uploading = computed(() => uploads.some((u) => u.state === 'queued' || u.state === 'uploading'));
 const doneUploads = computed(() => uploads.filter((u) => u.state === 'done'));
 const canSend = computed(() => ready.value && !busy.value && !uploading.value && (!!text.value.trim() || doneUploads.value.length > 0));
-const placeholder = computed(() => (ready.value ? 'Nachricht an Claude … (Dateien per Drag & Drop oder Einfügen)' : 'Werkzeuge werden vorbereitet …'));
+const placeholder = computed(() => {
+  if (!ready.value) return compact.value ? 'Wird vorbereitet …' : 'Werkzeuge werden vorbereitet …';
+  return compact.value ? 'Nachricht an Claude …' : 'Nachricht an Claude … (Dateien per Drag & Drop oder Einfügen)';
+});
 
 function grow() {
   const el = area.value;
@@ -68,12 +84,22 @@ function pick(e: Event) {
   input.value = '';
 }
 
+const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+
+function shoot(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const files = [...(input.files ?? [])];
+  input.value = '';
+  const at = stamp();
+  void addFiles(files.map((f, i) => new File([f], `foto-${at}${i ? `-${i}` : ''}.${(f.name.split('.').pop() || f.type.split('/')[1] || 'jpg').toLowerCase().replace('jpeg', 'jpg')}`, { type: f.type, lastModified: f.lastModified })));
+}
+
 function paste(e: ClipboardEvent) {
   const files = [...(e.clipboardData?.files ?? [])];
   if (!files.length) return;
   e.preventDefault();
-  const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
-  void addFiles(files.map((f, i) => (f.name && f.name !== 'image.png' ? f : new File([f], `einfuegen-${stamp}${i ? `-${i}` : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }))));
+  const at = stamp();
+  void addFiles(files.map((f, i) => (f.name && f.name !== 'image.png' ? f : new File([f], `einfuegen-${at}${i ? `-${i}` : ''}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }))));
 }
 
 async function submit() {
@@ -130,6 +156,8 @@ defineExpose({ addFiles });
       <div class="row">
         <button class="icon" title="Dateien anhängen" aria-label="Dateien anhängen" @click="picker?.click()"><Icon name="clip" :size="18" /></button>
         <input ref="picker" type="file" multiple hidden @change="pick">
+        <button v-if="touch" class="icon" title="Foto aufnehmen" aria-label="Foto aufnehmen" @click="camera?.click()"><Icon name="camera" :size="18" /></button>
+        <input v-if="touch" ref="camera" type="file" accept="image/*" capture="environment" hidden @change="shoot">
         <textarea ref="area" v-model="text" rows="1" :placeholder="placeholder" aria-label="Nachricht" @keydown="key" @paste="paste" />
         <button v-if="busy" class="stop" title="Stopp" @click="stop"><Icon name="stop" :size="14" />Stopp</button>
         <button v-else class="primary send" :disabled="!canSend" title="Senden" aria-label="Senden" @click="submit"><Icon name="send" :size="16" /></button>
@@ -142,10 +170,12 @@ defineExpose({ addFiles });
 .composer { padding: 8px 16px 14px; }
 .box { max-width: 860px; margin: 0 auto; padding: 6px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05); }
 .box:focus-within { border-color: var(--accent); }
-.row { display: flex; align-items: flex-end; gap: 6px; }
-textarea { border: none !important; box-shadow: none !important; resize: none; padding: 7px 4px; max-height: 260px; min-height: 34px; line-height: 1.45; background: transparent; }
-.send { padding: 8px 10px; }
-.stop { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); padding: 7px 10px; }
+.row { display: flex; align-items: flex-end; gap: 4px; }
+.row > button { flex: none; height: 34px; min-width: 34px; justify-content: center; }
+textarea { flex: 1; min-width: 0; border: none !important; box-shadow: none !important; resize: none; padding: 7px 4px; max-height: 260px; min-height: 34px; line-height: 20px; background: transparent; }
+textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.send { padding: 0 10px; }
+.stop { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); padding: 0 10px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 2px 0; }
 .chip { position: relative; overflow: hidden; display: inline-flex; align-items: center; gap: 6px; padding: 4px 4px 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 12.5px; max-width: 280px; }
 .chip.error { border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); color: var(--danger); }
@@ -153,5 +183,10 @@ textarea { border: none !important; box-shadow: none !important; resize: none; p
 .chip button { padding: 3px; }
 .thumb { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; }
 .bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--accent); transition: width 0.2s; }
-@media (max-width: 480px) { .composer { padding: 6px 8px 10px; } }
+@media (pointer: coarse), (max-width: 600px) {
+  .composer { padding: 6px 8px calc(8px + env(safe-area-inset-bottom)); }
+  .box { padding: 4px; gap: 4px; }
+  .row > button { height: 40px; min-width: 40px; }
+  textarea { min-height: 40px; padding: 9px 4px; font-size: 16px; line-height: 22px; }
+}
 </style>
