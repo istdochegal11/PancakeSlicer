@@ -19,6 +19,7 @@ export interface ManagerProfileRowItem {
   problem?: string;
   method?: string;
   loaded?: string;
+  spoolman?: boolean;
 }
 
 const METHOD: Record<string, string> = {
@@ -45,7 +46,7 @@ export const ManagerProfileRow = memo(function ManagerProfileRow({ item, listId,
 }) {
   const [failedCover,setFailedCover]=useState<string>();
   const [head,tail]=splitName(item.name);
-  const label=<span role="gridcell" className="pf-row-label"><span className="pf-item-name" {...(item.lead !== undefined && item.fullName && item.fullName !== item.name ? {'data-truncated': 'true', 'data-full-text': item.fullName} : {})}>{head && <span className="pf-name-head">{head}</span>}<span className="pf-name-tail">{tail}</span></span>{item.dynamic && <DynamicBadge/>}
+  const label=<span role="gridcell" className="pf-row-label"><span className="pf-item-name" {...(item.lead !== undefined && item.fullName && item.fullName !== item.name ? {'data-truncated': 'true', 'data-full-text': item.fullName} : {})}>{head && <span className="pf-name-head">{head}</span>}<span className="pf-name-tail">{tail}</span></span>{item.dynamic && <DynamicBadge/>}{item.spoolman && <span className="spoolman-badge" title="Values come from Spoolman">Spoolman</span>}
       {item.meta && <span className="pf-item-meta">{item.meta}</span>}{item.note && <span className="pf-item-note">{item.note}</span>}</span>;
   return <div id={`${listId}:${item.key}`} data-profile-key={item.key} role="row" aria-label={item.label ?? item.fullName} aria-selected={selected} data-child={item.child || undefined}
     data-invalid={item.problem ? true : undefined} className={`pf-item pf-selectable${open ? ' is-on' : selected ? ' is-checked' : ''}`} tabIndex={focused ? 0 : -1}

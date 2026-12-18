@@ -62,6 +62,19 @@ func apiOperations() []apiOperation {
 		}{}, Transfer{}, ""},
 		{"get", "/slices/{id}/send", "sliceTransfer", nil, Transfer{}, ""},
 		{"get", "/slices/{id}/send/plan", "sendPlan", nil, object{}, ""},
+		{"get", "/slices/{id}/filament-check", "filamentCheck", nil, struct {
+			Printer   string `json:"printer"`
+			MarginPct int    `json:"margin_pct"`
+			OK        bool   `json:"ok"`
+			Slots     []struct {
+				Filament int        `json:"filament"`
+				Slot     string     `json:"slot"`
+				Label    string     `json:"label"`
+				NeededG  float64    `json:"needed_g"`
+				Spool    *SpoolView `json:"spool"`
+				Status   string     `json:"status" doc:"ok, tight, short, unknown or empty"`
+			} `json:"slots"`
+		}{}, ""},
 		{"post", "/slices/{id}/send/cancel", "cancelSend", nil, Transfer{}, ""},
 		{"post", "/patch-preview", "patchPreview", SliceSpec{}, SliceView{}, ""},
 		{"post", "/top-surfaces", "topSurfaces", struct {
@@ -117,6 +130,50 @@ func apiOperations() []apiOperation {
 			Filament string `json:"filament"`
 		}{}, object{}, ""},
 		{"delete", "/printer-slots/{printer}/{slot}", "clearSlotFilament", nil, object{}, ""},
+		{"put", "/printer-slots/{printer}/{slot}/spool", "assignSpool", struct {
+			SpoolID      int   `json:"spool_id" doc:"Spoolman spool id; 0 unassigns"`
+			ApplyProfile *bool `json:"apply_profile,omitempty" doc:"Also load the spool's library profile and colour into the slot (default true)"`
+		}{}, object{}, ""},
+		{"post", "/printer-slots/{printer}/apply", "applyPrinterSpools", nil, object{}, ""},
+		{"get", "/spoolman", "spoolmanStatus", nil, SpoolmanStatus{}, ""},
+		{"put", "/spoolman", "saveSpoolman", struct {
+			URL       *string `json:"url,omitempty" doc:"Spoolman address; empty asks a Klipper printer"`
+			LowStockG *int    `json:"low_stock_g,omitempty"`
+			MarginPct *int    `json:"margin_pct,omitempty"`
+			BookUsage *string `json:"book_usage,omitempty" doc:"auto or off"`
+		}{}, SpoolmanStatus{}, ""},
+		{"post", "/spoolman/sync", "syncSpoolman", nil, struct {
+			Filaments []spoolSynced `json:"filaments"`
+			Errors    []string      `json:"errors"`
+		}{}, ""},
+		{"get", "/spools", "listSpools", nil, struct {
+			Spools []SpoolView `json:"spools"`
+		}{}, ""},
+		{"get", "/spools/{id}", "getSpool", nil, SpoolView{}, ""},
+		{"patch", "/spools/{id}", "updateSpool", struct {
+			RemainingG *float64 `json:"remaining_g,omitempty"`
+			Archived   *bool    `json:"archived,omitempty"`
+			Comment    *string  `json:"comment,omitempty"`
+			Location   *string  `json:"location,omitempty"`
+			LotNr      *string  `json:"lot_nr,omitempty"`
+			Dried      *string  `json:"dried,omitempty" doc:"RFC 3339 time, now, or null to clear"`
+		}{}, SpoolView{}, ""},
+		{"post", "/spools/{id}/measure", "measureSpool", struct {
+			WeightG float64 `json:"weight_g" doc:"Gross weight including the empty spool"`
+		}{}, SpoolView{}, ""},
+		{"post", "/spools/{id}/use", "useSpool", struct {
+			Grams float64 `json:"grams"`
+		}{}, SpoolView{}, ""},
+		{"get", "/spool-filaments", "listSpoolFilaments", nil, struct {
+			Filaments []SpoolFilamentView `json:"filaments"`
+		}{}, ""},
+		{"get", "/spool-filaments/{id}", "getSpoolFilament", nil, SpoolFilamentView{}, ""},
+		{"patch", "/spool-filaments/{id}", "updateSpoolFilament", struct {
+			Values          map[string]any            `json:"values,omitempty" doc:"Partial; null clears a value"`
+			Settings        map[string]any            `json:"settings,omitempty" doc:"Replaces the extra profile values"`
+			NozzleOverrides map[string]map[string]any `json:"nozzle_overrides,omitempty" doc:"Replaces the per-nozzle values, keyed by nozzle diameter"`
+			Profile         *string                   `json:"profile,omitempty" doc:"Catalog filament the profile inherits from"`
+		}{}, SpoolFilamentView{}, ""},
 		{"post", "/slot-offer", "slotOffer", object{}, object{}, ""},
 		{"get", "/printer-sends", "listSends", nil, struct {
 			Sends []Transfer `json:"sends"`
@@ -181,6 +238,7 @@ var apiQueries = map[string][]string{
 	"renderSlice": {"mode", "layer", "z", "bbox", "zoom", "color_by", "show_travels", "compare_to"}, "getGcodeLines": {"block"},
 	"sendPlan": {"printer"}, "listMethods": {"printer"}, "listSends": {"printer", "offset", "limit"},
 	"sendFile": {"name", "start"}, "listProjects": {"archived"}, "getProject": {"archived"},
+	"listSpools": {"q", "material", "location", "archived", "low"}, "filamentCheck": {"printer", "map"},
 }
 
 func (op apiOperation) scope() string {

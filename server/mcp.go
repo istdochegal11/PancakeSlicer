@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -136,7 +137,7 @@ func (m *mcpServer) dispatch(req mcpRequest) mcpResponse {
 			"protocolVersion": proto,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "pancakeslicer", "version": ver},
-			"instructions":    "PancakeSlicer non-planar 3D slicer. Call list_printers and list_profiles to discover exact profile names before slice_model. For send_job and printer_control, confirm with the user first and pass confirm=true.",
+			"instructions":    "PancakeSlicer non-planar 3D slicer. Call list_printers and list_profiles to discover exact profile names before slice_model. For send_job, printer_control, and the spool and slot changes, confirm with the user first and pass confirm=true.",
 		}
 	case "ping":
 		resp.Result = map[string]any{}
@@ -241,18 +242,72 @@ func mcpTools() []mcpTool {
 			"action":  map[string]any{"type": "string", "enum": []string{"pause", "resume", "stop"}},
 			"confirm": boo("Must be true to control the printer."),
 		}, "printer", "action", "confirm")},
-		{Name: "printer_device", Description: "Control printer light, temperature targets, fan, or speed.", InputSchema: obj(map[string]any{
+		{Name: "printer_device", Description: "Set a printer's light, nozzle/bed/chamber target temperature (°C), fan speed (percent), or speed mode (1 Silent .. 4 Ludicrous).", InputSchema: obj(map[string]any{
 			"printer":  str("Saved printer ID or name."),
-			"target":   map[string]any{"type": "string", "enum": []string{"light", "nozzle", "bed", "chamber", "fan", "speed"}},
-			"value":    map[string]any{"description": "Target value (number or on/off/true/false)."},
-			"fan":      str("Optional fan name when target=fan."),
-			"extruder": num("Optional extruder index when target=nozzle."),
-		}, "printer", "target", "value")},
+			"control":  map[string]any{"type": "string", "enum": []string{"light", "nozzle", "bed", "chamber", "fan", "speed"}},
+			"value":    map[string]any{"type": "integer", "description": "Whole number: °C for nozzle/bed/chamber, 0..100 for fan, 1..4 for speed, 1 (on) or 0 (off) for light."},
+			"fan":      map[string]any{"type": "string", "enum": []string{"part", "auxiliary", "chamber", "internal", "left auxiliary"}, "description": "Fan to set when control=fan; printer_status lists them under controls.fans."},
+			"extruder": map[string]any{"type": "integer", "description": "Extruder index when control=nozzle on printers that report several nozzles."},
+		}, "printer", "control", "value")},
 		{Name: "camera_snapshot", Description: "Capture a JPEG snapshot from a saved printer camera.", InputSchema: obj(map[string]any{
 			"printer":     str("Saved printer ID or name."),
 			"camera":      str("Optional camera ID (defaults to first available camera)."),
 			"output_path": str("Optional file path to save the JPEG instead of returning inline image."),
 		}, "printer")},
+		{Name: "spoolman_status", Description: "Show the Spoolman connection, low-stock threshold, safety margin, and usage booking mode.", InputSchema: obj(map[string]any{})},
+		{Name: "spools", Description: "List Spoolman spools (remaining grams, location, printer slot, linked library filament), or one spool by id.", InputSchema: obj(map[string]any{
+			"id":       num("Optional spool id; returns just that spool."),
+			"q":        str("Optional search text."),
+			"material": str("Optional material filter, e.g. PLA."),
+			"location": str("Optional location filter."),
+			"archived": boo("Include archived spools."),
+			"low":      boo("Only spools below the low-stock threshold."),
+		})},
+		{Name: "spool_update", Description: "Change a Spoolman spool: set fields (remaining_g, archived, comment, location, lot_nr, dried), record a gross weighing (measure_g), or book used filament (use_g). Requires confirm=true.", InputSchema: obj(map[string]any{
+			"id":          num("Spool id."),
+			"remaining_g": num("Remaining filament in grams."),
+			"archived":    boo("Archive or restore the spool."),
+			"comment":     str("Comment."),
+			"location":    str("Location; empty clears it."),
+			"lot_nr":      str("Lot number."),
+			"dried":       map[string]any{"type": []string{"string", "null"}, "description": "When the spool was dried: an RFC3339 time, now, or null to clear."},
+			"measure_g":   num("Gross weight in grams (spool plus filament) read from a scale; sets the remaining weight."),
+			"use_g":       num("Grams of filament to book as used."),
+			"confirm":     boo("Must be true to change the spool."),
+		}, "id", "confirm")},
+		{Name: "spool_filament", Description: "List the Spoolman filaments with their slicer values, per-nozzle overrides, and linked library filament, or one by id.", InputSchema: obj(map[string]any{
+			"id": num("Optional Spoolman filament id."),
+		})},
+		{Name: "spool_filament_update", Description: "Change a Spoolman filament's slicer data: values is a partial update (null clears a key); settings and nozzle_overrides replace what is stored. Requires confirm=true.", InputSchema: obj(map[string]any{
+			"id":               num("Spoolman filament id."),
+			"values":           map[string]any{"type": "object", "description": "Partial slicer values (key -> value; null clears)."},
+			"settings":         map[string]any{"type": "object", "description": "Slicer settings that replace the stored ones."},
+			"nozzle_overrides": map[string]any{"type": "object", "description": "Per-nozzle overrides that replace the stored ones (nozzle -> key -> value)."},
+			"profile":          str("Filament profile it is based on."),
+			"confirm":          boo("Must be true to change the filament."),
+		}, "id", "confirm")},
+		{Name: "printer_slots", Description: "Show what each slot or toolhead of a saved printer holds: reported material and colour, assigned Spoolman spool, remaining grams, and low-stock flag. Without printer, lists every connected printer.", InputSchema: obj(map[string]any{
+			"printer": str("Optional saved printer ID or name."),
+		})},
+		{Name: "assign_spool", Description: "Assign a Spoolman spool to a printer slot (slot ids come from printer_slots, e.g. head0 for T1 on a Snapmaker U1); spool_id 0 empties the slot. By default the library printer slot also takes the spool's filament profile and colour. Requires confirm=true.", InputSchema: obj(map[string]any{
+			"printer":       str("Saved printer ID or name."),
+			"slot":          str("Slot id from printer_slots."),
+			"spool_id":      num("Spoolman spool id, or 0 to unassign."),
+			"apply_profile": boo("Also set the library slot's filament and colour from the spool (default true)."),
+			"confirm":       boo("Must be true to change the slot."),
+		}, "printer", "slot", "spool_id", "confirm")},
+		{Name: "apply_printer_filaments", Description: "Set every library printer slot's filament and colour from the spool loaded in the matching printer slot. Requires confirm=true.", InputSchema: obj(map[string]any{
+			"printer": str("Saved printer ID or name."),
+			"confirm": boo("Must be true to change the library printer."),
+		}, "printer", "confirm")},
+		{Name: "filament_check", Description: "Check whether the spools on a printer hold enough filament for a finished slice: needed grams per filament against remaining grams, with the safety margin.", InputSchema: obj(map[string]any{
+			"job_id":  str("Finished slice job ID."),
+			"printer": str("Saved printer ID or name."),
+			"map":     str("Optional 0-based filament:slot pairs such as 0:2,1:0 (slot = toolhead index on a Snapmaker U1)."),
+		}, "job_id", "printer")},
+		{Name: "spoolman_sync", Description: "Build or update the library filament profiles from the Spoolman filaments. Requires confirm=true.", InputSchema: obj(map[string]any{
+			"confirm": boo("Must be true to change the library."),
+		}, "confirm")},
 		{Name: "api", Description: "Call any PancakeSlicer HTTP API endpoint listed in /api/v1/openapi.json.", InputSchema: obj(map[string]any{
 			"method": map[string]any{"type": "string", "enum": []string{"GET", "POST", "PUT", "PATCH", "DELETE"}},
 			"path":   str("API path starting with / (e.g. /projects or /api/v1/options)."),
@@ -300,10 +355,24 @@ func (m *mcpServer) resolvePrinterID(c *client, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if conn == nil {
-		return name, nil
+	if conn != nil {
+		return conn.Printer, nil
 	}
-	return conn.Printer, nil
+	var printers struct {
+		Library map[string]struct {
+			Name string `json:"name"`
+		} `json:"library"`
+	}
+	if _, err := c.do("GET", "/api/v1/printers", nil, nil, &printers); err == nil {
+		if _, ok := printers.Library[name]; !ok {
+			for id, p := range printers.Library {
+				if strings.EqualFold(strings.TrimSpace(p.Name), strings.TrimSpace(name)) {
+					return id, nil
+				}
+			}
+		}
+	}
+	return name, nil
 }
 
 func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult {
@@ -787,20 +856,28 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 
 	case "printer_device":
 		var in struct {
-			Printer  string `json:"printer"`
-			Target   string `json:"target"`
-			Value    any    `json:"value"`
-			Fan      string `json:"fan"`
-			Extruder *int   `json:"extruder"`
+			Printer  string          `json:"printer"`
+			Control  string          `json:"control"`
+			Target   string          `json:"target"`
+			Value    json.RawMessage `json:"value"`
+			Fan      string          `json:"fan"`
+			Extruder *int            `json:"extruder"`
 		}
-		if err := json.Unmarshal(rawArgs, &in); err != nil || in.Printer == "" || in.Target == "" {
-			return mcpErr("printer, target, and value are required")
+		if err := json.Unmarshal(rawArgs, &in); err != nil || in.Printer == "" || in.Control == "" && in.Target == "" {
+			return mcpErr("printer, control, and value are required")
+		}
+		if in.Control == "" {
+			in.Control = in.Target
+		}
+		value, ok := mcpWholeValue(in.Value)
+		if !ok {
+			return mcpErr("value must be a whole number (light: 1 on, 0 off)")
 		}
 		id, err := m.resolvePrinterID(c, in.Printer)
 		if err != nil {
 			return mcpErr(err.Error())
 		}
-		body := map[string]any{"target": in.Target, "value": in.Value}
+		body := map[string]any{"control": in.Control, "value": value}
 		if in.Fan != "" {
 			body["fan"] = in.Fan
 		}
@@ -856,6 +933,198 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 		}
 		return mcpCallResult{Content: []mcpContent{{Type: "image", Data: base64.StdEncoding.EncodeToString(buf.Bytes()), MimeType: "image/jpeg"}}}
 
+	case "spoolman_status":
+		return mcpCall(c, "GET", "/api/v1/spoolman", nil)
+
+	case "spools":
+		var in struct {
+			ID       json.RawMessage `json:"id"`
+			Q        string          `json:"q"`
+			Material string          `json:"material"`
+			Location string          `json:"location"`
+			Archived bool            `json:"archived"`
+			Low      bool            `json:"low"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return mcpErr(err.Error())
+		}
+		if len(in.ID) > 0 && string(in.ID) != "null" {
+			id, ok := mcpWholeValue(in.ID)
+			if !ok || id <= 0 {
+				return mcpErr("id must be a spool id")
+			}
+			return mcpCall(c, "GET", "/api/v1/spools/"+strconv.Itoa(id), nil)
+		}
+		q := url.Values{}
+		for k, v := range map[string]string{"q": in.Q, "material": in.Material, "location": in.Location} {
+			if v != "" {
+				q.Set(k, v)
+			}
+		}
+		if in.Archived {
+			q.Set("archived", "1")
+		}
+		if in.Low {
+			q.Set("low", "1")
+		}
+		path := "/api/v1/spools"
+		if enc := q.Encode(); enc != "" {
+			path += "?" + enc
+		}
+		return mcpCall(c, "GET", path, nil)
+
+	case "spool_update", "spool_filament_update":
+		var in map[string]json.RawMessage
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return mcpErr(err.Error())
+		}
+		raw := in["id"]
+		if raw == nil {
+			raw = in[map[bool]string{true: "spool_id", false: "filament_id"}[name == "spool_update"]]
+		}
+		id, ok := mcpWholeValue(raw)
+		if !ok || id <= 0 {
+			return mcpErr("id is required")
+		}
+		var confirm bool
+		if json.Unmarshal(in["confirm"], &confirm) != nil || !confirm {
+			return mcpErr("refused: ask the user to confirm the change, then pass confirm=true")
+		}
+		fields := []string{"values", "settings", "nozzle_overrides", "profile"}
+		base := "/api/v1/spool-filaments/" + strconv.Itoa(id)
+		if name == "spool_update" {
+			fields, base = []string{"remaining_g", "archived", "comment", "location", "lot_nr", "dried"}, "/api/v1/spools/"+strconv.Itoa(id)
+		}
+		patch := map[string]json.RawMessage{}
+		for _, k := range fields {
+			if v, ok := in[k]; ok {
+				patch[k] = v
+			}
+		}
+		measure, measured := in["measure_g"]
+		use, used := in["use_g"]
+		switch {
+		case name == "spool_filament_update" && len(patch) == 0:
+			return mcpErr("pass values, settings, nozzle_overrides, or profile")
+		case name == "spool_filament_update":
+			return mcpCall(c, "PATCH", base, patch)
+		case measured && !used && len(patch) == 0:
+			return mcpCall(c, "POST", base+"/measure", map[string]json.RawMessage{"weight_g": measure})
+		case used && !measured && len(patch) == 0:
+			return mcpCall(c, "POST", base+"/use", map[string]json.RawMessage{"grams": use})
+		case measured || used:
+			return mcpErr("pass measure_g, use_g, or field changes, one at a time")
+		case len(patch) == 0:
+			return mcpErr("nothing to change: pass remaining_g, archived, comment, location, lot_nr, dried, measure_g, or use_g")
+		}
+		return mcpCall(c, "PATCH", base, patch)
+
+	case "spool_filament":
+		var in struct {
+			ID json.RawMessage `json:"id"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return mcpErr(err.Error())
+		}
+		if len(in.ID) > 0 && string(in.ID) != "null" {
+			id, ok := mcpWholeValue(in.ID)
+			if !ok || id <= 0 {
+				return mcpErr("id must be a Spoolman filament id")
+			}
+			return mcpCall(c, "GET", "/api/v1/spool-filaments/"+strconv.Itoa(id), nil)
+		}
+		return mcpCall(c, "GET", "/api/v1/spool-filaments", nil)
+
+	case "printer_slots":
+		var in struct {
+			Printer string `json:"printer"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return mcpErr(err.Error())
+		}
+		if in.Printer == "" {
+			return mcpCall(c, "GET", "/api/v1/printer-slots", nil)
+		}
+		id, err := m.resolvePrinterID(c, in.Printer)
+		if err != nil {
+			return mcpErr(err.Error())
+		}
+		_, _ = c.do("GET", "/api/v1/printers/"+url.PathEscape(id)+"/status", nil, nil, nil)
+		return mcpCall(c, "GET", "/api/v1/printer-slots/"+url.PathEscape(id), nil)
+
+	case "assign_spool":
+		var in struct {
+			Printer      string          `json:"printer"`
+			Slot         string          `json:"slot"`
+			SpoolID      json.RawMessage `json:"spool_id"`
+			ApplyProfile *bool           `json:"apply_profile"`
+			Confirm      bool            `json:"confirm"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || in.Printer == "" || in.Slot == "" {
+			return mcpErr("printer, slot, spool_id, and confirm=true are required")
+		}
+		spool, ok := mcpWholeValue(in.SpoolID)
+		if !ok || spool < 0 {
+			return mcpErr("spool_id must be a Spoolman spool id, or 0 to unassign")
+		}
+		if !in.Confirm {
+			return mcpErr("refused: ask the user to confirm the spool change, then pass confirm=true")
+		}
+		id, err := m.resolvePrinterID(c, in.Printer)
+		if err != nil {
+			return mcpErr(err.Error())
+		}
+		body := map[string]any{"spool_id": spool}
+		if in.ApplyProfile != nil {
+			body["apply_profile"] = *in.ApplyProfile
+		}
+		return mcpCall(c, "PUT", "/api/v1/printer-slots/"+url.PathEscape(id)+"/"+url.PathEscape(in.Slot)+"/spool", body)
+
+	case "apply_printer_filaments":
+		var in struct {
+			Printer string `json:"printer"`
+			Confirm bool   `json:"confirm"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || in.Printer == "" {
+			return mcpErr("printer and confirm=true are required")
+		}
+		if !in.Confirm {
+			return mcpErr("refused: ask the user to confirm changing the library printer, then pass confirm=true")
+		}
+		id, err := m.resolvePrinterID(c, in.Printer)
+		if err != nil {
+			return mcpErr(err.Error())
+		}
+		return mcpCall(c, "POST", "/api/v1/printer-slots/"+url.PathEscape(id)+"/apply", map[string]any{})
+
+	case "filament_check":
+		var in struct {
+			JobID   string `json:"job_id"`
+			Printer string `json:"printer"`
+			Map     string `json:"map"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || in.JobID == "" || in.Printer == "" {
+			return mcpErr("job_id and printer are required")
+		}
+		id, err := m.resolvePrinterID(c, in.Printer)
+		if err != nil {
+			return mcpErr(err.Error())
+		}
+		q := url.Values{"printer": {id}}
+		if in.Map != "" {
+			q.Set("map", in.Map)
+		}
+		return mcpCall(c, "GET", "/api/v1/slices/"+url.PathEscape(in.JobID)+"/filament-check?"+q.Encode(), nil)
+
+	case "spoolman_sync":
+		var in struct {
+			Confirm bool `json:"confirm"`
+		}
+		if err := json.Unmarshal(rawArgs, &in); err != nil || !in.Confirm {
+			return mcpErr("refused: ask the user to confirm updating the library from Spoolman, then pass confirm=true")
+		}
+		return mcpCall(c, "POST", "/api/v1/spoolman/sync", map[string]any{})
+
 	case "api":
 		var in struct {
 			Method string          `json:"method"`
@@ -881,4 +1150,38 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 	default:
 		return mcpErr("unknown tool: " + name)
 	}
+}
+
+func mcpCall(c *client, method, path string, body any) mcpCallResult {
+	var buf bytes.Buffer
+	if _, err := c.do(method, path, body, nil, &buf); err != nil {
+		return mcpErr(err.Error())
+	}
+	if buf.Len() == 0 {
+		return mcpText(`{"ok":true}`)
+	}
+	return mcpText(json.RawMessage(buf.Bytes()))
+}
+
+func mcpWholeValue(raw json.RawMessage) (int, bool) {
+	var n float64
+	if json.Unmarshal(raw, &n) == nil {
+		return int(n), n == math.Trunc(n) && math.Abs(n) < 1e9
+	}
+	var b bool
+	if json.Unmarshal(raw, &b) == nil {
+		return map[bool]int{true: 1}[b], true
+	}
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return 0, false
+	}
+	switch strings.ToLower(strings.TrimSpace(text)) {
+	case "on", "true", "yes":
+		return 1, true
+	case "off", "false", "no":
+		return 0, true
+	}
+	n2, err := strconv.Atoi(strings.TrimSpace(text))
+	return n2, err == nil
 }

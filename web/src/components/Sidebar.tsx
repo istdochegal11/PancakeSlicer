@@ -40,6 +40,8 @@ import { urlProject } from '../flow/routes';
 import { noticeOf, projectSlots } from '../flow/project-slots';
 import { ProjectNoticeRow } from './ProjectNotice';
 import { RecordProblem } from '../profiles/RecordProblem';
+import { applyPrinterSpools, errorText, useSpoolmanOn, useSpools } from '../spoolman/api';
+import { isHeadSlot } from '../spoolman/SlotSpool';
 const SettingsTab = preloadable(() => import('./SettingsTab').then(m => ({default: m.SettingsTab})));
 
 function RailSection({title, summary, meta, actions, className = '', children}: {title: string; summary?: ReactNode; meta?: ReactNode; actions?: ReactNode; className?: string; children: ReactNode}) {
@@ -100,8 +102,10 @@ function SlotRows() {
   const printer = useStore(printerRecord), slots = (printer?.slots ?? []).map((slot) => slot.filament);
   const mixes = useStore(slotMixes), physical = Math.max(1, slots.length), total = physical + Object.keys(mixes).length;
   const [chosen, choose] = useState(0), at = Math.min(chosen, total - 1), mix = at >= physical ? mixes[at] : undefined;
-  const connected = useStore(s => s.printerConnections.connections.some(c => c.printer === s.printer && c.kind === 'bambu-lan'));
-  const read = usePrinterSlots(connected ? printer?.id : undefined), reports = read.slots;
+  const kind = useStore(s => s.printerConnections.connections.find(c => c.printer === s.printer && (c.kind === 'bambu-lan' || c.kind === 'moonraker'))?.kind), heads = kind === 'moonraker' && printer?.swap === 'toolheads';
+  const read = usePrinterSlots(kind === 'bambu-lan' || heads ? printer?.id : undefined);
+  const connected = kind === 'bambu-lan' || heads && !(read.slots && !read.slots.slots.some((r) => isHeadSlot(r.slot))), reports = connected ? read.slots : undefined;
+  useSpools();
   const linking = useStore(s => { const st = s.printerConnections.status[s.printer]; return !st || st.link === 'connecting'; });
   const listed = useStore(s => s.printerConnections.enabled !== null);
   const boot = bootShape(printer?.id), bootSlots = boot?.slots.length === slots.length ? boot.slots : undefined;
@@ -110,7 +114,7 @@ function SlotRows() {
   const types = useStore(s => slotFilaments(s).map((f, i) => { const v = selectionValues(s, 'filament', i); return f && v.state === 'ready' ? String(valueAt(v.values.filament_type, 0) ?? '') : PENDING; }).join('\n')).split('\n').map((t) => t === PENDING ? undefined : t);
   const names = useStore(s => slots.map((f) => f ? profileInfo(s, 'filament', f).name : '').join('\n')).split('\n');
   const colours = useStore(s => Array.from({ length: total }, (_, i) => slotColour(s, i)).join('\n')).split('\n');
-  const reportOf = (i: number) => reports?.online ? reports.slots.find((r) => r.slot === printer?.slots[i]?.tray) : undefined;
+  const reportOf = (i: number) => reports?.online ? reports.slots.find((r) => r.slot === (heads ? `head${i}` : printer?.slots[i]?.tray)) : undefined;
   const inTray = useStore(s => slots.map((f, i) => f || !printer ? '' : trayLibraryFilament(s, printer.id, reportOf(i)) ?? '').join('\n')).split('\n');
   const live = awaiting || !!reports?.online;
   const unknown = !listed || awaiting || (!!reports?.online && types.some((t, i) => !!slots[i] && t === undefined));
@@ -133,14 +137,14 @@ function SlotRows() {
     const colour = picked && colours[i] !== EMPTY_SLOT_COLOUR ? colours[i] : undefined, off = !!loaded && (!picked || (!isMix && loaded !== colour?.toUpperCase()));
     const type = isMix ? 'Mix' : picked ? (types[i] === undefined ? '\u00a0' : types[i] || '\u2014') : r?.tray.type || 'Empty';
     const warn = (!isMix && !picked && !!r?.tray.type) || (!!slots[i] && !!r?.tray.type && mismatch(r.tray.type, types[i] ?? ''));
-    const left = r && r.remaining != null && r.remaining >= 0 ? `${Math.min(100, r.remaining)}%` : '';
+    const left = r && r.remaining != null && r.remaining >= 0 ? `${Math.min(100, r.remaining)}%` : r?.remaining_g != null ? `${Math.round(r.remaining_g)} g` : '';
     return <button key={i} type="button" className="rail-tile" data-slot={i} aria-pressed={i === at} aria-label={`${slotName(printer, physical, i)}: ${isMix ? 'mix' : picked ? names[i] || type : 'empty'}${left ? `, ${left}` : ''}`}
       tabIndex={i === at ? 0 : -1} onClick={() => choose(i)}>
       <span className={`rail-tile-swatch${colour ? '' : ' is-empty'}`} style={colour ? { backgroundColor: colour } : undefined} data-ink={colour ? inkOn(colour) : undefined}>
         <span className="rail-tile-n">{i + 1}</span>{off && <span className="rail-tile-loaded" style={{ backgroundColor: loaded }}/>}
       </span>
       <span className={`rail-tile-type${warn ? ' is-warn' : !picked && !r?.tray.type ? ' is-off' : ''}`}>{type}</span>
-      {live && <span className={`rail-tile-left${r?.remaining === 0 ? ' is-warn' : ''}`}>{left || '\u00a0'}</span>}
+      {live && <span className={`rail-tile-left${r?.remaining === 0 || r?.low ? ' is-warn' : ''}`}>{left || '\u00a0'}</span>}
     </button>;
   };
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -190,6 +194,7 @@ function SlotRows() {
 function SlotMenu() {
   const machine = useStore(printerPreset), record = useStore(printerRecord), slots = record?.slots.length ?? 0, feed = feedOf(record?.model);
   const connected = useStore(s => s.printerConnections.connections.some(c => c.printer === s.printer && c.kind === 'bambu-lan'));
+  const reporting = useStore(s => s.printerConnections.connections.some(c => c.printer === s.printer && (c.kind === 'bambu-lan' || c.kind === 'moonraker'))), spoolman = useSpoolmanOn();
   const max = capacity(machine), units = feed && record ? unitsOf(feed, record) : [];
   const attach = (next: { nozzle: number }[]) => record && feed && void import('../printers/device-slots').then(({ setUnits }) => setUnits(record.id, next, feed.unit)).catch((e: Error) => toast('sidebar_failed', { detail: e.message }));
   const nozzleFor = () => feed?.external === 'perNozzle' ? [...Array((feed.nozzles ?? ['']).length).keys()].sort((a, b) => units.filter(u => u.nozzle === a).length - units.filter(u => u.nozzle === b).length)[0] : 0;
@@ -200,7 +205,8 @@ function SlotMenu() {
     ...(units.length < feed.maxUnits ? [{label: `Attach ${feed.unit} (${feed.slots} slots)`, action: () => attach([...units, {nozzle: nozzleFor()}])}] : []),
     ...(units.length > 0 ? [{label: units.length > 1 ? `Detach ${feed.unit} ${units.length}` : `Detach ${feed.unit}`, action: () => attach(units.slice(0, -1))}] : []),
   ];
-  return <FilamentMenu extra={items}/>;
+  const spools: MenuEntry[] = spoolman && reporting && record ? [{label: 'Use printer\'s filaments', action: () => void applyPrinterSpools(record.id).catch((e: unknown) => toast('failed', { action: 'Using the printer\'s filaments', message: errorText(e) }))}] : [];
+  return <FilamentMenu extra={[...items, ...spools]}/>;
 }
 const DETAIL = [['simple', 'Simple'], ['advanced', 'Advanced'], ['develop', 'Expert']] as const;
 type Detail = (typeof DETAIL)[number][0];

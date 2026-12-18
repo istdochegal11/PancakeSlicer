@@ -44,6 +44,7 @@ type Server struct {
 	filamentSlots *filamentSlotStore
 	userHeadsMu   sync.Mutex
 	plugins       *pluginHost
+	spoolman      *spoolmanService
 }
 
 func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handler {
@@ -80,6 +81,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 		s.library.reportLoad()
 	}
 	s.reconcileStoredConnections("startup")
+	s.spoolman = newSpoolmanService(s)
 	if c.Plugins {
 		s.plugins = newPluginHost(s)
 		s.wirePluginJobs()
@@ -164,6 +166,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	mux.HandleFunc("POST /api/printer-connections/{printer}/device", s.deviceControl)
 	mux.HandleFunc("GET /api/printer-sends", s.listSends)
 	s.printerSlotRoutes(mux)
+	s.spoolmanRoutes(mux)
 	s.catalogRoutes(mux)
 	s.updateRoutes(mux)
 	s.libraryRoutes(mux)
@@ -179,6 +182,7 @@ func NewServer(c Config, jobs *JobManager, catalog *resolve.Catalog) http.Handle
 	mux.HandleFunc("POST /api/user-heads", s.saveUserHead)
 	s.pluginRoutes(mux)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "unknown_api_endpoint") })
+	go s.spoolman.run()
 	mux.HandleFunc("GET /api/boot", s.getBoot)
 	mux.HandleFunc("POST /api/slot-offer", s.postSlotOffer)
 	mux.Handle("/", spaFiles(c.StaticDir, c.Resources, s.indexPage))

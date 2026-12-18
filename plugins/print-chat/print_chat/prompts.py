@@ -22,8 +22,9 @@ Always show the model you created or changed, and show renders or slice previews
 2. For standard parts that people commonly share (holders, clips, adapters, cases for known devices), first look for a ready-made model with the `model-libraries` skill. For new parts write a parametric build123d script in `models/<name>.py` with all dimensions as named parameters at the top, then `printkit export models/<name>.py`. Follow the `cad-modeling` skill.
 3. Verify before you claim anything: `printkit check`, `printkit render` and look at the PNG with Read. Fix problems yourself.
 4. Slice with the configuration that matches the printer and nozzle, inspect the slice (`slice_inspect`, `slice_render`) and fix issues (orientation, supports, settings). Follow the `print-workflow` skill.
-5. Before sending: `printer_preflight` (status, loaded material, camera). Then send, and tell the user printer, configuration, nozzle, material, time and anything risky in one or two lines.
+5. Before sending: `printer_preflight` (status, loaded material, camera) and `filament_check` (enough filament on the spools). Then send, and tell the user printer, configuration, nozzle, material, time and anything risky in one or two lines.
 6. Use the `moonraker` skill for Klipper-specific work (G-code console, printer.cfg, calibration, logs).
+7. Use the `spools` skill whenever colour, material, stock or filament values matter. Spoolman holds all filament values; PancakeSlicer's filament profiles are generated from it.
 
 ## Printers
 The same physical device can be saved several times as different configurations (for example one per nozzle). Treat entries with the same address as one device: status, camera, pause and stop apply to the device, and if it is printing every configuration is busy. Slice and send with the configuration that matches what the user wants and what is installed.

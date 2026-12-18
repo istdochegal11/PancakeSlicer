@@ -5,6 +5,8 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -27,8 +29,50 @@ type moonrakerStatus struct {
 	Display struct {
 		Progress *float64 `json:"progress"`
 	} `json:"display_status"`
-	Extruder *moonrakerHeater `json:"extruder"`
-	Bed      *moonrakerHeater `json:"heater_bed"`
+	Extruder *moonrakerHeater    `json:"extruder"`
+	Bed      *moonrakerHeater    `json:"heater_bed"`
+	Tasks    *moonrakerTaskHeads `json:"print_task_config"`
+}
+
+type moonrakerTaskHeads struct {
+	Exist   []bool   `json:"filament_exist"`
+	Type    []string `json:"filament_type"`
+	SubType []string `json:"filament_sub_type"`
+	Vendor  []string `json:"filament_vendor"`
+	Color   []string `json:"filament_color_rgba"`
+	Spool   []int    `json:"filament_spool_id"`
+}
+
+const moonrakerTaskFields = "filament_exist,filament_type,filament_sub_type,filament_vendor,filament_color_rgba,filament_spool_id"
+
+func (c *moonrakerTaskHeads) trays() []AMSTray {
+	if c == nil || len(c.Exist) == 0 {
+		return nil
+	}
+	at := func(list []string, i int) string {
+		if i < len(list) {
+			return strings.TrimSpace(list[i])
+		}
+		return ""
+	}
+	trays := make([]AMSTray, len(c.Exist))
+	for i := range trays {
+		t := AMSTray{Kind: "head", ID: i, Slot: i}
+		if c.Exist[i] {
+			if t.Type = strings.ToUpper(at(c.Type, i)); t.Type == "NONE" {
+				t.Type = ""
+			}
+			t.Name = strings.TrimSpace(at(c.Vendor, i) + " " + at(c.SubType, i))
+			if rgba := at(c.Color, i); len(rgba) >= 6 {
+				t.Color = "#" + strings.ToUpper(rgba[:6])
+			}
+		}
+		if i < len(c.Spool) && c.Spool[i] > 0 {
+			t.Spool, t.SpoolID = "spoolman:"+strconv.Itoa(c.Spool[i]), ptr(c.Spool[i])
+		}
+		trays[i] = t
+	}
+	return trays
 }
 
 type moonrakerHeater struct {
@@ -50,7 +94,7 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 			Status moonrakerStatus `json:"status"`
 		} `json:"result"`
 	}
-	code, err := h.call(ctx, "GET", base.JoinPath("/printer/objects/query").String()+"?print_stats&virtual_sdcard&display_status&extruder&heater_bed", nil, &q)
+	code, err := h.call(ctx, "GET", base.JoinPath("/printer/objects/query").String()+"?print_stats&virtual_sdcard&display_status&extruder&heater_bed&print_task_config="+moonrakerTaskFields, nil, &q)
 	if err != nil {
 		if code == http.StatusServiceUnavailable || code == http.StatusBadRequest {
 			st.State, st.Detail = "error", err.Error()
@@ -82,6 +126,7 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 	if s.Bed != nil {
 		st.Bed = &Temp{Actual: s.Bed.Temperature, Target: s.Bed.Target}
 	}
+	st.Trays = s.Tasks.trays()
 	return st, nil
 }
 
