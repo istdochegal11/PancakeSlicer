@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -214,7 +215,7 @@ func mcpTools() []mcpTool {
 			"compare_to":   str("Optional second slice job ID for side-by-side comparison."),
 			"output_path":  str("Optional file path to save the PNG instead of returning inline image."),
 		}, "job_id")},
-		{Name: "printer_preflight", Description: "Hardware preflight before sending a slice: live printer status, HMS alerts, AMS slot/material verification (/send/plan), and an inline fresh chamber camera JPEG.", InputSchema: obj(map[string]any{
+		{Name: "printer_preflight", Description: "Hardware preflight before sending a slice: live printer status, HMS alerts, AMS slot or U1 head/material verification, and an inline fresh chamber camera JPEG.", InputSchema: obj(map[string]any{
 			"job_id":         str("Finished slice job ID."),
 			"printer":        str("Saved printer ID, name, or alias (e.g. 'h2d')."),
 			"include_camera": boo("Include a fresh chamber camera JPEG image (default true)."),
@@ -667,8 +668,12 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 		if _, err := c.do("GET", "/api/v1/printers/"+url.PathEscape(id)+"/status", nil, nil, &status); err != nil {
 			return mcpErr(err.Error())
 		}
+		planPath := "/send/plan"
+		if conn, _ := c.connection(in.Printer); conn != nil && conn.Kind == "moonraker" {
+			planPath = "/send/u1"
+		}
 		var planErr string
-		if _, err := c.do("GET", "/api/v1/slices/"+url.PathEscape(in.JobID)+"/send/plan?printer="+url.QueryEscape(id), nil, nil, &plan); err != nil {
+		if _, err := c.do("GET", "/api/v1/slices/"+url.PathEscape(in.JobID)+planPath+"?printer="+url.QueryEscape(id), nil, nil, &plan); err != nil {
 			planErr = err.Error()
 		}
 		payload := map[string]any{"printer": id, "status": status}
@@ -682,16 +687,10 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 		content := []mcpContent{{Type: "text", Text: string(raw)}}
 		wantCam := in.IncludeCamera == nil || *in.IncludeCamera
 		if wantCam {
-			var cams struct {
-				Cameras []struct {
-					ID string `json:"id"`
-				} `json:"cameras"`
-			}
-			if _, err := c.do("GET", "/api/v1/printer-connections/"+url.PathEscape(id)+"/camera", nil, nil, &cams); err == nil && len(cams.Cameras) > 0 {
-				var img bytes.Buffer
-				if _, err := c.do("GET", "/api/v1/printer-connections/"+url.PathEscape(id)+"/camera/"+url.PathEscape(cams.Cameras[0].ID), nil, nil, &img); err == nil && img.Len() > 0 {
-					content = append(content, mcpContent{Type: "image", Data: base64.StdEncoding.EncodeToString(img.Bytes()), MimeType: "image/jpeg"})
-				}
+			if img, err := c.cameraSnapshot(id, ""); err == nil {
+				content = append(content, mcpContent{Type: "image", Data: base64.StdEncoding.EncodeToString(img), MimeType: "image/jpeg"})
+			} else {
+				content = append(content, mcpContent{Type: "text", Text: "camera: " + err.Error()})
 			}
 		}
 		return mcpCallResult{Content: content}
@@ -906,32 +905,17 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 		if err != nil {
 			return mcpErr(err.Error())
 		}
-		cam := in.Camera
-		if cam == "" {
-			var cams struct {
-				Cameras []struct {
-					ID string `json:"id"`
-				} `json:"cameras"`
-			}
-			if _, err := c.do("GET", "/api/v1/printer-connections/"+url.PathEscape(id)+"/camera", nil, nil, &cams); err != nil {
-				return mcpErr(err.Error())
-			}
-			if len(cams.Cameras) == 0 {
-				return mcpErr("no cameras available on printer " + id)
-			}
-			cam = cams.Cameras[0].ID
-		}
-		var buf bytes.Buffer
-		if _, err := c.do("GET", "/api/v1/printer-connections/"+url.PathEscape(id)+"/camera/"+url.PathEscape(cam), nil, nil, &buf); err != nil {
+		img, err := c.cameraSnapshot(id, in.Camera)
+		if err != nil {
 			return mcpErr(err.Error())
 		}
 		if in.OutputPath != "" {
-			if err := os.WriteFile(in.OutputPath, buf.Bytes(), 0o644); err != nil {
+			if err := os.WriteFile(in.OutputPath, img, 0o644); err != nil {
 				return mcpErr(err.Error())
 			}
-			return mcpText(map[string]any{"path": in.OutputPath, "bytes": buf.Len()})
+			return mcpText(map[string]any{"path": in.OutputPath, "bytes": len(img)})
 		}
-		return mcpCallResult{Content: []mcpContent{{Type: "image", Data: base64.StdEncoding.EncodeToString(buf.Bytes()), MimeType: "image/jpeg"}}}
+		return mcpCallResult{Content: []mcpContent{{Type: "image", Data: base64.StdEncoding.EncodeToString(img), MimeType: "image/jpeg"}}}
 
 	case "spoolman_status":
 		return mcpCall(c, "GET", "/api/v1/spoolman", nil)
@@ -1184,4 +1168,81 @@ func mcpWholeValue(raw json.RawMessage) (int, bool) {
 	}
 	n2, err := strconv.Atoi(strings.TrimSpace(text))
 	return n2, err == nil
+}
+
+var errCameraFrameDone = errors.New("camera frame captured")
+
+type cameraFrameWriter struct {
+	buf   bytes.Buffer
+	frame []byte
+}
+
+func (f *cameraFrameWriter) Write(p []byte) (int, error) {
+	f.buf.Write(p)
+	if frame := firstMultipartFrame(f.buf.Bytes()); frame != nil {
+		f.frame = frame
+		return len(p), errCameraFrameDone
+	}
+	if f.buf.Len() > 32<<20 {
+		return 0, errors.New("camera frame too large")
+	}
+	return len(p), nil
+}
+
+func firstMultipartFrame(b []byte) []byte {
+	if !bytes.HasPrefix(b, []byte("--")) {
+		return nil
+	}
+	head, rest, ok := bytes.Cut(b, []byte("\r\n\r\n"))
+	if !ok {
+		return nil
+	}
+	size := -1
+	for _, line := range strings.Split(string(head), "\r\n")[1:] {
+		key, value, _ := strings.Cut(line, ":")
+		if strings.EqualFold(strings.TrimSpace(key), "Content-Length") {
+			size, _ = strconv.Atoi(strings.TrimSpace(value))
+		}
+	}
+	if size <= 0 || len(rest) < size {
+		return nil
+	}
+	return rest[:size]
+}
+
+func (c *client) cameraSnapshot(printer, camera string) ([]byte, error) {
+	type cameraEntry struct {
+		ID     string `json:"id"`
+		Format string `json:"format"`
+	}
+	var cams struct {
+		Cameras []cameraEntry `json:"cameras"`
+	}
+	base := "/api/v1/printer-connections/" + url.PathEscape(printer) + "/camera"
+	if _, err := c.do("GET", base, nil, nil, &cams); err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(cams.Cameras, func(cam cameraEntry) bool {
+		return camera == "" || cam.ID == camera
+	})
+	if i < 0 {
+		if camera == "" {
+			return nil, errors.New("no cameras available on printer " + printer)
+		}
+		return nil, errors.New("camera " + camera + " not found on printer " + printer)
+	}
+	if cams.Cameras[i].Format == "mp4" {
+		return nil, errors.New("this camera only streams MP4 video, so no JPEG snapshot is available")
+	}
+	var frame cameraFrameWriter
+	if _, err := c.do("GET", base+"/"+url.PathEscape(cams.Cameras[i].ID), nil, nil, &frame); err != nil && !errors.Is(err, errCameraFrameDone) {
+		return nil, err
+	}
+	if frame.frame == nil && bytes.HasPrefix(frame.buf.Bytes(), []byte{0xff, 0xd8}) {
+		frame.frame = frame.buf.Bytes()
+	}
+	if !bytes.HasPrefix(frame.frame, []byte{0xff, 0xd8}) {
+		return nil, errors.New("the camera didn't return a JPEG frame")
+	}
+	return frame.frame, nil
 }
