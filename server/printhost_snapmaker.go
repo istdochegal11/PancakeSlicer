@@ -1,10 +1,12 @@
 package main
 
-// Snapmaker U1 (Moonraker): Snapmaker Orca starts prints through the firmware's own
-// server.files.start_local_print JSON-RPC method, which carries the filament-to-head
-// map and the print options (bed leveling, flow calibration, timelapse). A plain
-// upload with print=true skips them, so the printer asks for the filament setup on its
-// screen and uses its stored defaults. The method is only offered over the WebSocket.
+// Snapmaker U1 (Moonraker): after the upload, the filament-to-head map, the used heads and
+// the print options (bed leveling, flow calibration, timelapse) go to the firmware's
+// print_task_config with its own G-code commands, then a plain print start runs the file,
+// as U1 Control does. Snapmaker Orca's server.files.start_local_print is not used: it also
+// runs the firmware's nozzle check, which compares every used head with the first entry of
+// the file's nozzle_diameter list (Snapmaker/u1-klipper#30, #35), so PancakeSlicer checks
+// each head's nozzle itself.
 
 import (
 	"bufio"
@@ -13,12 +15,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/OrcaSlicer/OrcaSlicer/server/resolve"
 )
 
 // snapmakerU1 reports whether the Moonraker host runs Snapmaker's U1 firmware, which
@@ -68,36 +72,46 @@ func gcodeToolsUsed(file io.ReaderAt, size int64) []int {
 	return nil
 }
 
-// u1MapTable formats the MAP_TABLE option: a Python literal [[logical, physical], ...].
-func u1MapTable(pairs [][2]int) string {
-	out := []string{}
-	for _, pair := range pairs {
-		if pair[0] >= 0 && pair[0] < u1MaxFilaments && pair[1] >= 0 && pair[1] < u1Heads {
-			out = append(out, fmt.Sprintf("[%d, %d]", pair[0], pair[1]))
-		}
-	}
-	if len(out) == 0 {
-		return ""
-	}
-	return "[" + strings.Join(out, ", ") + "]"
-}
-
-func u1PrintOptions(u *upload) map[string]any {
-	options := map[string]any{
-		"bed_level":         boolInt(u.options.bedLeveling),
-		"flow_calibrate":    boolInt(u.options.flowCali),
-		"time_lapse_camera": boolInt(u.options.timelapse),
-	}
-	pairs := u.options.headMap
+// u1HeadPairs returns the valid filament-to-head pairs to print with: the requested map, or
+// filament n on head n for every tool the G-code uses.
+func u1HeadPairs(headMap [][2]int, used []int) [][2]int {
+	pairs := headMap
 	if len(pairs) == 0 {
-		for _, t := range gcodeToolsUsed(u.file, u.size) {
+		for _, t := range used {
 			pairs = append(pairs, [2]int{t, t})
 		}
 	}
-	if table := u1MapTable(pairs); table != "" {
-		options["map_table"] = table
+	out := [][2]int{}
+	for _, pair := range pairs {
+		if pair[0] >= 0 && pair[0] < u1MaxFilaments && pair[1] >= 0 && pair[1] < u1Heads {
+			out = append(out, pair)
+		}
 	}
-	return options
+	return out
+}
+
+// u1StartScript sets the head map, the used heads and the print options the way Snapmaker
+// Orca's print dialog does. used nil means the G-code didn't say which tools it extrudes with.
+func u1StartScript(options bambuOptions, pairs [][2]int, used []int) string {
+	lines := []string{}
+	heads := []int{}
+	for _, pair := range pairs {
+		lines = append(lines, fmt.Sprintf("SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=%d MAP_EXTRUDER=%d", pair[0], pair[1]))
+		if (used == nil || slices.Contains(used, pair[0])) && !slices.Contains(heads, pair[1]) {
+			heads = append(heads, pair[1])
+		}
+	}
+	if len(heads) > 0 {
+		slices.Sort(heads)
+		names := make([]string, len(heads))
+		for i, h := range heads {
+			names[i] = strconv.Itoa(h)
+		}
+		lines = append(lines, "SET_PRINT_USED_EXTRUDERS EXTRUDERS="+strings.Join(names, ","))
+	}
+	lines = append(lines, fmt.Sprintf("SET_PRINT_PREFERENCES BED_LEVEL=%d FLOW_CALIBRATE=%d TIME_LAPSE_CAMERA=%d",
+		boolInt(options.bedLeveling), boolInt(options.flowCali), boolInt(options.timelapse)))
+	return strings.Join(lines, "\n")
 }
 
 const (
@@ -106,18 +120,20 @@ const (
 )
 
 type u1Head struct {
-	Head    int    `json:"head"`
-	Loaded  bool   `json:"loaded"`
-	Type    string `json:"type,omitempty"`
-	SubType string `json:"sub_type,omitempty"`
-	Color   string `json:"color,omitempty"`
+	Head    int     `json:"head"`
+	Loaded  bool    `json:"loaded"`
+	Type    string  `json:"type,omitempty"`
+	SubType string  `json:"sub_type,omitempty"`
+	Color   string  `json:"color,omitempty"`
+	Nozzle  float64 `json:"nozzle,omitempty"`
 }
 
 type u1Filament struct {
-	Filament int    `json:"filament"`
-	Type     string `json:"type,omitempty"`
-	Color    string `json:"color,omitempty"`
-	Used     bool   `json:"used"`
+	Filament int     `json:"filament"`
+	Type     string  `json:"type,omitempty"`
+	Color    string  `json:"color,omitempty"`
+	Nozzle   float64 `json:"nozzle,omitempty"`
+	Used     bool    `json:"used"`
 }
 
 type u1Plan struct {
@@ -135,25 +151,40 @@ func queryU1Heads(ctx context.Context, p *PrinterConfig, secret string) ([]u1Hea
 	if err != nil {
 		return nil, err
 	}
-	h := &hostSession{client: client, printer: p, secret: secret}
+	return readU1Heads(ctx, &hostSession{client: client, printer: p, secret: secret}, base)
+}
+
+func u1Extruder(head int) string {
+	if head == 0 {
+		return "extruder"
+	}
+	return "extruder" + strconv.Itoa(head)
+}
+
+func readU1Heads(ctx context.Context, h *hostSession, base *url.URL) ([]u1Head, error) {
 	target := base.JoinPath("printer/objects/query")
-	target.RawQuery = "print_task_config=filament_exist,filament_type,filament_sub_type,filament_color_rgba"
+	query := []string{"print_task_config=filament_exist,filament_type,filament_sub_type,filament_color_rgba"}
+	for i := range u1Heads {
+		query = append(query, u1Extruder(i)+"=nozzle_diameter")
+	}
+	target.RawQuery = strings.Join(query, "&")
 	var reply struct {
 		Result struct {
-			Status struct {
-				Config *struct {
-					Exist   []bool   `json:"filament_exist"`
-					Type    []string `json:"filament_type"`
-					SubType []string `json:"filament_sub_type"`
-					Color   []string `json:"filament_color_rgba"`
-				} `json:"print_task_config"`
-			} `json:"status"`
+			Status map[string]json.RawMessage `json:"status"`
 		} `json:"result"`
 	}
 	if _, err := h.call(ctx, "GET", target.String(), nil, &reply); err != nil {
 		return nil, err
 	}
-	c := reply.Result.Status.Config
+	var c *struct {
+		Exist   []bool   `json:"filament_exist"`
+		Type    []string `json:"filament_type"`
+		SubType []string `json:"filament_sub_type"`
+		Color   []string `json:"filament_color_rgba"`
+	}
+	if raw := reply.Result.Status["print_task_config"]; raw != nil {
+		json.Unmarshal(raw, &c)
+	}
 	if c == nil {
 		return nil, errors.New("This printer doesn't report Snapmaker U1 toolheads.")
 	}
@@ -166,6 +197,12 @@ func queryU1Heads(ctx context.Context, p *PrinterConfig, secret string) ([]u1Hea
 	heads := make([]u1Head, u1Heads)
 	for i := range heads {
 		heads[i] = u1Head{Head: i, Loaded: i < len(c.Exist) && c.Exist[i]}
+		var extruder struct {
+			Nozzle float64 `json:"nozzle_diameter"`
+		}
+		if raw := reply.Result.Status[u1Extruder(i)]; raw != nil && json.Unmarshal(raw, &extruder) == nil {
+			heads[i].Nozzle = extruder.Nozzle
+		}
 		if !heads[i].Loaded {
 			continue
 		}
@@ -183,7 +220,7 @@ func queryU1Heads(ctx context.Context, p *PrinterConfig, secret string) ([]u1Hea
 
 func gcodeFilaments(file io.ReaderAt, size int64) []u1Filament {
 	const window = 1 << 20
-	var types, colours []string
+	var types, colours, nozzles []string
 	for _, part := range [][2]int64{{max(0, size-window), size}, {0, min(size, window)}} {
 		sc := bufio.NewScanner(io.NewSectionReader(file, part[0], part[1]-part[0]))
 		sc.Buffer(make([]byte, 64<<10), 4<<20)
@@ -193,6 +230,8 @@ func gcodeFilaments(file io.ReaderAt, size int64) []u1Filament {
 				types = strings.Split(v, ";")
 			} else if v, ok := strings.CutPrefix(line, "; filament_colour = "); ok && colours == nil {
 				colours = strings.Split(v, ";")
+			} else if v, ok := strings.CutPrefix(line, "; nozzle_diameter = "); ok && nozzles == nil {
+				nozzles = strings.Split(v, ",")
 			}
 		}
 		if types != nil {
@@ -215,6 +254,28 @@ func gcodeFilaments(file io.ReaderAt, size int64) []u1Filament {
 		}
 		if i < len(colours) {
 			out[i].Color = strings.ToUpper(strings.TrimSpace(colours[i]))
+		}
+		if i < len(nozzles) {
+			out[i].Nozzle, _ = strconv.ParseFloat(strings.TrimSpace(nozzles[i]), 64)
+		}
+	}
+	return out
+}
+
+func nozzleDiffers(f u1Filament, h u1Head) bool {
+	return f.Nozzle > 0 && h.Nozzle > 0 && !resolve.SameMm(f.Nozzle, h.Nozzle)
+}
+
+// u1NozzleMismatches lists the used filaments that pairs puts on a head with another nozzle
+// than the filament was sliced for.
+func u1NozzleMismatches(filaments []u1Filament, heads []u1Head, pairs [][2]int) []string {
+	out := []string{}
+	for _, pair := range pairs {
+		if pair[0] >= len(filaments) || pair[1] >= len(heads) {
+			continue
+		}
+		if f, h := filaments[pair[0]], heads[pair[1]]; f.Used && nozzleDiffers(f, h) {
+			out = append(out, fmt.Sprintf("Filament %d is sliced for a %g mm nozzle; T%d has a %g mm nozzle.", pair[0]+1, f.Nozzle, pair[1]+1, h.Nozzle))
 		}
 	}
 	return out
@@ -264,6 +325,9 @@ func u1MatchCost(f u1Filament, h u1Head) float64 {
 		cost += 1e6
 	default:
 		cost += 1e7
+	}
+	if nozzleDiffers(f, h) {
+		cost += 1e8
 	}
 	return cost
 }
@@ -329,60 +393,38 @@ func u1AutoMap(filaments []u1Filament, heads []u1Head) [][2]int {
 	return out
 }
 
-// startSnapmakerU1 starts the uploaded file the way Snapmaker Orca does.
-func startSnapmakerU1(ctx context.Context, u *upload, base *url.URL) error {
+// startSnapmakerU1 checks each used head's nozzle, sets the head map and print options and
+// starts the uploaded file.
+func startSnapmakerU1(ctx context.Context, h *hostSession, u *upload, base *url.URL) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, 60*time.Second, errors.New("The printer took too long to start the print."))
 	defer cancel()
-	target := *base
-	target.Path = strings.TrimSuffix(target.Path, "/") + "/websocket"
-	target.RawQuery, target.Fragment = "", ""
-	header := http.Header{}
-	if u.secret != "" {
-		header.Set("X-Api-Key", u.secret)
-	}
-	ws, err := dialWebSocket(ctx, u.printer, &target, header, "The printer refused the Moonraker WebSocket connection.")
-	if err != nil {
+	fail := func(err error) error {
 		if cause := context.Cause(ctx); cause != nil {
 			return cause
 		}
 		return err
 	}
-	defer ws.close()
-	request, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "server.files.start_local_print",
-		"params": map[string]any{"path": u.filename, "print_plate": 1, "options": u1PrintOptions(u)}})
-	ws.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	if err := ws.writeFrame(0x1, request); err != nil {
-		return netError(err, "the printer")
-	}
-	for {
-		ws.conn.SetReadDeadline(time.Now().Add(45 * time.Second))
-		raw, err := ws.readMessage()
+	used := gcodeToolsUsed(u.file, u.size)
+	pairs := u1HeadPairs(u.options.headMap, used)
+	if !u.options.nozzleOverride {
+		heads, err := readU1Heads(ctx, h, base)
 		if err != nil {
-			if cause := context.Cause(ctx); cause != nil {
-				return cause
-			}
-			return netError(err, "the printer")
+			return fail(err)
 		}
-		var reply struct {
-			ID     *int            `json:"id"`
-			Result json.RawMessage `json:"result"`
-			Error  *struct {
-				Message string `json:"message"`
-			} `json:"error"`
+		if problems := u1NozzleMismatches(gcodeFilaments(u.file, u.size), heads, pairs); len(problems) > 0 {
+			return fmt.Errorf("%s The file is on %s; nothing was started.", strings.Join(problems, " "), u.printer.Name)
 		}
-		if json.Unmarshal(raw, &reply) != nil || reply.ID == nil || *reply.ID != 1 {
-			continue
-		}
-		if reply.Error != nil {
-			return fmt.Errorf("The printer didn't start the print: %s", cmpOr(reply.Error.Message, "unknown error"))
-		}
-		var result struct {
-			State   string `json:"state"`
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(reply.Result, &result) == nil && result.State != "" && result.State != "success" {
-			return fmt.Errorf("The printer didn't start the print: %s", cmpOr(result.Message, result.State))
-		}
-		return nil
 	}
+	post := func(path string, body any) error {
+		raw, _ := json.Marshal(body)
+		_, err := h.call(ctx, "POST", base.JoinPath(path).String(), raw, nil)
+		return err
+	}
+	if err := post("printer/gcode/script", map[string]string{"script": u1StartScript(u.options, pairs, used)}); err != nil {
+		return fmt.Errorf("The printer didn't take the toolhead setup: %w", fail(err))
+	}
+	if err := post("printer/print/start", map[string]string{"filename": u.filename}); err != nil {
+		return fmt.Errorf("The printer didn't start the print: %w", fail(err))
+	}
+	return nil
 }

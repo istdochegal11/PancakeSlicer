@@ -37,7 +37,7 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 			return "", err
 		}
 	}
-	// A Snapmaker U1 starts from its own RPC after the upload, with the head map and options.
+	// A Snapmaker U1 gets its head map and options after the upload and then starts.
 	u1 := u.start && p.Kind == "moonraker" && snapmakerU1(ctx, h, base)
 	printNow := u.start && !u1
 	build := func() (*http.Request, error) {
@@ -94,7 +94,7 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 	}
 	if u1 {
 		u.starting()
-		if err := startSnapmakerU1(ctx, u, base); err != nil {
+		if err := startSnapmakerU1(ctx, h, u, base); err != nil {
 			return "", err
 		}
 		return "Uploaded " + u.filename + " to " + p.Name + " and started printing.", nil
