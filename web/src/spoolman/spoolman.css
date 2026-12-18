@@ -114,6 +114,7 @@
 :where(.orca-parity) .device-slot-grid[data-live] { grid-template-columns: minmax(40px, max-content) minmax(0, 1fr) minmax(0, 1.2fr); column-gap: var(--s-3); row-gap: var(--s-3); }
 :where(.orca-parity) .device-slot-live { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); min-width: 0; }
 :where(.orca-parity) .device-slot-report { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; max-width: 100%; overflow: hidden; color: var(--ink-3); font: var(--t-small); text-overflow: ellipsis; white-space: nowrap; }
+:where(.orca-parity) .device-slot-live > .device-slot-report { flex: 1 0 100%; }
 :where(.orca-parity) .device-slot-live > .slot-spool { flex: 1 1 180px; }
 @container device-slots (max-width: 559px) {
   :where(.orca-parity) .device-slot-grid[data-live] { grid-template-columns: minmax(40px, max-content) minmax(0, 1fr); row-gap: var(--s-2); }
