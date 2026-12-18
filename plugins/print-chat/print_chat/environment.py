@@ -26,6 +26,7 @@ REQUIREMENTS = [
     "cairosvg",
     "shapely",
     "rtree",
+    "python-fcl",
 ]
 
 DEFAULT_SETTINGS = {"instructions": "", "model": "", "token": "", "cleanup_days": 30}
