@@ -17,7 +17,6 @@ description: Slice, check and send a model to a printer with PancakeSlicer (prof
 
 ## 3. Slice
 - MCP `slice_model` with printer, process, filaments, optional `settings` overrides and method (non-planar methods only when asked or clearly useful).
-- Alternative CLI: `pancakeslicer slice FILE --printer P --process Q --filament F --set key=value -o slices/out.gcode`.
 - Always run `slice_inspect` afterwards and fix what it reports: floating islands or unsupported overhangs (supports, orientation), too short layer times on small parts (min layer time, cooling), adhesion (brim), temperature mismatches.
 - `slice_render` (sheet, or a single layer) to look at critical layers yourself.
 - Typical overrides: `enable_support`, `support_type`, `brim_type`/`brim_width`, `sparse_infill_density`, `wall_loops`, `layer_height`. Check names with `profile_search`.

@@ -163,6 +163,7 @@ func sliceView(r *http.Request, j *Job) SliceView {
 		if sub := view.Request.Submission; sub != nil {
 			compact := *sub
 			compact.Profiles = submittedConfig{}.Profiles
+			compact.Overrides, compact.ProjectSettings = nil, nil
 			view.Request.Submission = &compact
 		}
 	}

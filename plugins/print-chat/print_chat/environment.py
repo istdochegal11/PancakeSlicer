@@ -196,7 +196,7 @@ class Environment:
         token = (settings or {}).get("token") or ""
         if token:
             env["PANCAKE_TOKEN"] = token
-        return {"pancakeslicer": {"type": "stdio", "command": self.server_bin, "args": ["mcp", "--url", self.server_url], "env": env}}
+        return {"pancakeslicer": {"type": "stdio", "command": self.server_bin, "args": ["mcp", "--url", self.server_url], "env": env, "alwaysLoad": True}}
 
     def api_get(self, path, settings, timeout=10):
         if not self.server_url:

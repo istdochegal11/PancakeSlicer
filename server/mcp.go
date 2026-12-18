@@ -177,10 +177,13 @@ func mcpTools() []mcpTool {
 	boo := func(desc string) map[string]any { return map[string]any{"type": "boolean", "description": desc} }
 	return []mcpTool{
 		{Name: "status", Description: "Check PancakeSlicer server health, version, and engine status.", InputSchema: obj(map[string]any{})},
-		{Name: "list_printers", Description: "List library printers, bundled catalog printers, and saved LAN printer connections.", InputSchema: obj(map[string]any{})},
-		{Name: "list_profiles", Description: "List available processes, filaments, or non-planar slicing methods.", InputSchema: obj(map[string]any{
+		{Name: "list_printers", Description: "List library printers and saved LAN printer connections. The bundled catalog printers are only counted unless catalog=true; profile_search searches them.", InputSchema: obj(map[string]any{
+			"catalog": boo("Also list every bundled catalog printer (hundreds of entries)."),
+		})},
+		{Name: "list_profiles", Description: "List library processes or filaments, or the non-planar slicing methods. Bundled catalog profiles are only counted unless catalog=true; profile_search searches them.", InputSchema: obj(map[string]any{
 			"kind":    map[string]any{"type": "string", "enum": []string{"processes", "filaments", "methods"}, "description": "Profile category to list."},
 			"printer": str("Optional printer name or ID to filter methods."),
+			"catalog": boo("Also list every bundled catalog profile (hundreds of entries)."),
 		}, "kind")},
 		{Name: "profile_search", Description: "Search printers, processes, filaments, or slicer setting definitions (returns exact keys, types, defaults, and allowed values).", InputSchema: obj(map[string]any{
 			"kind":  map[string]any{"type": "string", "enum": []string{"printers", "processes", "filaments", "settings"}, "description": "Category to search."},
@@ -413,17 +416,22 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 		return mcpText(map[string]any{"url": c.base, "health": health, "about": about})
 
 	case "list_printers":
+		var in struct {
+			Catalog bool `json:"catalog"`
+		}
+		_ = json.Unmarshal(rawArgs, &in)
 		var printers, conns json.RawMessage
 		if _, err := c.do("GET", "/api/v1/printers", nil, nil, &printers); err != nil {
 			return mcpErr(err.Error())
 		}
 		_, _ = c.do("GET", "/api/v1/printer-connections", nil, nil, &conns)
-		return mcpText(map[string]any{"printers": printers, "connections": conns})
+		return mcpText(map[string]any{"printers": mcpCatalog(printers, "printers", in.Catalog), "connections": conns})
 
 	case "list_profiles":
 		var in struct {
 			Kind    string `json:"kind"`
 			Printer string `json:"printer"`
+			Catalog bool   `json:"catalog"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil {
 			return mcpErr(err.Error())
@@ -446,7 +454,10 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 		if _, err := c.do("GET", path, nil, nil, &out); err != nil {
 			return mcpErr(err.Error())
 		}
-		return mcpText(out)
+		if in.Kind == "methods" {
+			return mcpText(out)
+		}
+		return mcpText(mcpCatalog(out, in.Kind, in.Catalog))
 
 	case "profile_search":
 		var in struct {
@@ -1166,6 +1177,25 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 	default:
 		return mcpErr("unknown tool: " + name)
 	}
+}
+
+func mcpCatalog(raw json.RawMessage, kind string, full bool) any {
+	var buckets map[string]json.RawMessage
+	if full || json.Unmarshal(raw, &buckets) != nil || buckets["catalog"] == nil {
+		return raw
+	}
+	var list []json.RawMessage
+	var items map[string]json.RawMessage
+	count := 0
+	if json.Unmarshal(buckets["catalog"], &list) == nil {
+		count = len(list)
+	} else if json.Unmarshal(buckets["catalog"], &items) == nil {
+		count = len(items)
+	}
+	delete(buckets, "catalog")
+	buckets["catalog_count"], _ = json.Marshal(count)
+	buckets["catalog_note"], _ = json.Marshal("The bundled catalog is left out: search it with profile_search kind=" + kind + ", or pass catalog=true for the whole list.")
+	return buckets
 }
 
 func mcpCall(c *client, method, path string, body any) mcpCallResult {
