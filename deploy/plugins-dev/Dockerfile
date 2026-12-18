@@ -69,6 +69,7 @@ RUN --mount=type=bind,from=published,source=/,target=/published \
     rm -rf "$out/bin"; ln -s usr/bin "$out/bin"; \
     test -x "$out/usr/bin/bash"; test -e "$out/usr/lib/$(uname -m)-linux-gnu/libGL.so.1"; ! test -e "$out/usr/lib/$(uname -m)-linux-gnu/libc.so.6"; \
     chroot_ok=1; for t in ls cat grep sed awk find git curl; do [ -e "$out/usr/bin/$t" ] || { echo "toolbox: missing $t"; chroot_ok=0; }; done; [ "$chroot_ok" = 1 ]
+RUN cp -a --parents /usr/lib/locale/C.utf8 /toolbox && test -e /toolbox/usr/lib/locale/C.utf8/LC_CTYPE
 
 FROM ubuntu:26.10@sha256:262df65c0ec6bf8d9dcc87454f4330a05fae4b97825f45854af3b136666584c2 AS python
 ARG TARGETARCH
