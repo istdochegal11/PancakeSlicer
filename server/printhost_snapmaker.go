@@ -428,3 +428,56 @@ func startSnapmakerU1(ctx context.Context, h *hostSession, u *upload, base *url.
 	}
 	return nil
 }
+
+func u1Recoloured(ctx context.Context, h *hostSession, u *upload, base *url.URL) (int64, func() io.Reader) {
+	whole := func() io.Reader { return io.NewSectionReader(u.file, 0, u.size) }
+	pairs := u1HeadPairs(u.options.headMap, gcodeToolsUsed(u.file, u.size))
+	start, end, value, ok := gcodeColourLine(u.file, u.size)
+	if !ok || len(pairs) == 0 {
+		return u.size, whole
+	}
+	heads, err := readU1Heads(ctx, h, base)
+	if err != nil {
+		return u.size, whole
+	}
+	colours := strings.Split(value, ";")
+	changed := false
+	for _, pair := range pairs {
+		head := heads[pair[1]]
+		if head.Loaded && head.Color != "" && pair[0] < len(colours) && !strings.EqualFold(strings.TrimSpace(colours[pair[0]]), head.Color) {
+			colours[pair[0]] = head.Color
+			changed = true
+		}
+	}
+	if !changed {
+		return u.size, whole
+	}
+	line := "; filament_colour = " + strings.Join(colours, ";")
+	return u.size - (end - start) + int64(len(line)), func() io.Reader {
+		return io.MultiReader(io.NewSectionReader(u.file, 0, start), strings.NewReader(line), io.NewSectionReader(u.file, end, u.size-end))
+	}
+}
+
+func gcodeColourLine(file io.ReaderAt, size int64) (start, end int64, value string, ok bool) {
+	const window = 1 << 20
+	pos := max(0, size-window)
+	r := bufio.NewReader(io.NewSectionReader(file, pos, size-pos))
+	if pos > 0 {
+		skipped, err := r.ReadString('\n')
+		if err != nil {
+			return 0, 0, "", false
+		}
+		pos += int64(len(skipped))
+	}
+	for {
+		line, err := r.ReadString('\n')
+		content := strings.TrimRight(line, "\r\n")
+		if v, found := strings.CutPrefix(content, "; filament_colour = "); found {
+			start, end, value, ok = pos, pos+int64(len(content)), v, true
+		}
+		pos += int64(len(line))
+		if err != nil {
+			return start, end, value, ok
+		}
+	}
+}

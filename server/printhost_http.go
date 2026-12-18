@@ -40,8 +40,12 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 	// A Snapmaker U1 gets its head map and options after the upload and then starts.
 	u1 := u.start && p.Kind == "moonraker" && snapmakerU1(ctx, h, base)
 	printNow := u.start && !u1
+	size, open := u.size, func() io.Reader { return io.NewSectionReader(u.file, 0, u.size) }
+	if u1 {
+		size, open = u1Recoloured(ctx, h, u, base)
+	}
 	build := func() (*http.Request, error) {
-		body := progressReader{io.NewSectionReader(u.file, 0, u.size), u.progress}
+		body := progressReader{open(), u.progress}
 		switch p.Kind {
 		case "prusalink":
 			req, err := http.NewRequestWithContext(ctx, "PUT", base.JoinPath("api/v1/files", p.Storage, u.filename).String(), body)
@@ -60,7 +64,7 @@ func sendHTTP(ctx context.Context, u *upload) (string, error) {
 		case "repetier":
 			return repetierUpload(ctx, base, u, body)
 		default:
-			return multipartUpload(ctx, base.JoinPath("server/files/upload").String(), "file", u.filename, u.size, body, [][2]string{{"root", "gcodes"}, {"print", fmt.Sprint(printNow)}})
+			return multipartUpload(ctx, base.JoinPath("server/files/upload").String(), "file", u.filename, size, body, [][2]string{{"root", "gcodes"}, {"print", fmt.Sprint(printNow)}})
 		}
 	}
 	var resp *http.Response
