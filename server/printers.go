@@ -43,6 +43,7 @@ type PrinterConfig struct {
 	TLS            string
 	Fingerprint    string
 	WebUI          string
+	SyncNozzles    bool
 
 	id          string
 	fingerprint []byte
@@ -75,13 +76,14 @@ type ConnectionView struct {
 	Limited     bool   `json:"limited_controls,omitempty"`
 	NoTelemetry bool   `json:"no_telemetry,omitempty"`
 	WebUI       string `json:"web_ui,omitempty"`
+	SyncNozzles bool   `json:"sync_nozzles,omitempty"`
 }
 
 func (p *PrinterConfig) view() ConnectionView {
 	_, err := os.Stat(p.CredentialFile)
 	return ConnectionView{Printer: p.Printer, ID: p.id, Name: p.Name, Kind: p.Kind, Host: p.Host, Serial: p.Serial, Model: p.model,
 		URL: p.URL, Auth: p.Auth, Username: p.Username, Slug: p.Slug, HasSecret: p.CredentialFile != "" && err == nil, Trust: p.TLS,
-		Limited: p.limitedControls(), NoTelemetry: p.Kind == "repetier", WebUI: p.WebUI}
+		Limited: p.limitedControls(), NoTelemetry: p.Kind == "repetier", WebUI: p.WebUI, SyncNozzles: p.SyncNozzles}
 }
 
 var bambuSerial = regexp.MustCompile(`^[A-Za-z0-9]{6,32}$`)

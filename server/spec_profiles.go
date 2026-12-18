@@ -120,6 +120,14 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 		if err != nil {
 			return err
 		}
+		if id != "" && s.sends != nil {
+			if conn := s.sends.printer(id); conn != nil && conn.SyncNozzles {
+				s.ensureSyncedNozzles(id)
+				if refreshed, err := s.libraryDocument(); err == nil {
+					lib = refreshed
+				}
+			}
+		}
 		if p := lib.Printers[id]; p != nil {
 			in = &resolve.Request{Printer: id, Print: p.Process}
 			if spec.Process != nil {
@@ -219,6 +227,11 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 		return s.directProfiles(req, spec, settings)
 	}
 	if lib == nil {
+		if in.Printer != "" && s.sends != nil {
+			if conn := s.sends.printer(in.Printer); conn != nil && conn.SyncNozzles {
+				s.ensureSyncedNozzles(in.Printer)
+			}
+		}
 		var err error
 		lib, err = s.libraryDocument()
 		if err != nil {

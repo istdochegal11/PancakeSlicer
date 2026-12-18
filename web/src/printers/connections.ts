@@ -10,7 +10,7 @@ export type ConnectionKind = 'bambu-lan' | 'bambu-connect' | 'moonraker' | 'octo
 export interface PrinterConnection {
   printer: string; id: string; name: string; kind: ConnectionKind;
   host?: string; serial?: string; model?: string; url?: string; auth?: string; username?: string; slug?: string; limited_controls?: boolean; no_telemetry?: boolean;
-  has_secret: boolean; trust?: string; web_ui?: string;
+  has_secret: boolean; trust?: string; web_ui?: string; sync_nozzles?: boolean;
 }
 export interface Temp { actual: number; target: number }
 export interface NozzleStatus { id: number; extruder: number; diameter: number; type?: string; flow?: string; rack?: boolean; abnormal?: boolean; legacy?: boolean }
@@ -70,7 +70,7 @@ async function call<T>(url: string, init: RequestInit, quiet = false): Promise<T
 
 export interface ConnectionEdit {
   kind: ConnectionKind; name: string; host?: string; serial?: string; access_code?: string; model?: string;
-  url?: string; auth?: string; username?: string; slug?: string; key?: string; clear_key?: boolean; web_ui?: string;
+  url?: string; auth?: string; username?: string; slug?: string; key?: string; clear_key?: boolean; web_ui?: string; sync_nozzles?: boolean;
 }
 export interface ConnectionTest { ok: boolean; stage: string; message: string; model?: string }
 export interface Discovered {

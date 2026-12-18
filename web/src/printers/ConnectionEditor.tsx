@@ -3,6 +3,7 @@ import { useMachine } from '../flow/fsm';
 import { connectionEditFor, type ConnectionEditContext, type ConnectionOp } from '../flow/connection-edit';
 import { confirmDialog } from '../components/Ask';
 import { Dropdown } from '../components/Dropdown';
+import { Switch } from '../components/fields';
 import { getState, setState, toast, useStore, type State } from '../state/store';
 import { recordOf, selectionValues, useAskedValues, type ProfileValues } from '../profiles/view';
 import { loadedPrinterVendors, printerCatalog, type CatalogModel } from '../profiles/catalog-reads';
@@ -82,14 +83,17 @@ function LiveConnectionEditor({ printer, name, onSaved }: EditorProps) {
   const [secret, setSecret] = useState('');
   const [model, setModel] = useState(saved?.model ?? '');
   const [webUi, setWebUi] = useState(saved?.web_ui ?? '');
+  const [syncNozzles, setSyncNozzles] = useState(!!saved?.sync_nozzles);
   const m = connectionEditFor(printer), snap = useMachine(m), { test, found, error } = snap.context, working = snap.value !== 'idle';
   const sameKind = saved?.kind === kind;
   const bambu = kind === 'bambu-lan', flashforge = kind === 'flashforge', creality = kind === 'creality', repetier = kind === 'repetier', http = !!kind && !bambu && !flashforge && !creality && kind !== 'bambu-connect';
   const digest = kind === 'prusalink' && auth === 'digest';
   const hasWebUi = !!kind && !bambu && kind !== 'bambu-connect';
+  const hasNozzleSync = kind === 'moonraker' || bambu;
   const keyOptional = kind === 'moonraker' || kind === 'duet' || kind === 'elegoolink';
   const edit = (): ConnectionEdit => ({ kind: kind!, name, model: kind === 'elegoolink' ? setupModel : model || undefined,
     ...(hasWebUi ? { web_ui: webUi.trim() } : {}),
+    ...(hasNozzleSync ? { sync_nozzles: syncNozzles } : {}),
     ...(bambu || flashforge ? { host: host.trim(), serial: serial.trim(), access_code: secret } : {}),
     ...(creality ? { host: host.trim() } : {}),
     ...(http ? { url: url.trim(), slug: repetier ? slug : undefined, key: secret, auth: kind === 'prusalink' ? auth : undefined, username: digest ? user.trim() : undefined } : {}) });
@@ -168,6 +172,10 @@ function LiveConnectionEditor({ printer, name, onSaved }: EditorProps) {
       {hasWebUi && <label className="form-row"><span>Device UI (optional)</span>
         <input className="text" value={webUi} spellCheck={false} onChange={(e) => changed(setWebUi)(e.target.value)} />
       </label>}
+      {hasNozzleSync && <>
+        <div className="form-row"><span>Sync nozzles</span><span><Switch checked={syncNozzles} onChange={changed(setSyncNozzles)} aria-label="Sync nozzles from printer" /></span></div>
+        <div className="hint-text connection-hint">Automatically updates this printer's nozzle sizes from the connected printer.</div>
+      </>}
       {snap.value === 'testing' && <div role="status" className="hint-text">Testing…</div>}
       {test && (test.ok ? <div role="status" className="send-ok">{sentence(test.message)}</div>
         : <div role="alert" className="warning-text">{STAGE[test.stage] ? `${STAGE[test.stage]}: ` : ''}{test.message}</div>)}

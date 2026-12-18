@@ -42,6 +42,7 @@ type storedPrinter struct {
 	Username    string `json:"username,omitempty"`
 	Slug        string `json:"slug,omitempty"`
 	WebUI       string `json:"web_ui,omitempty"`
+	SyncNozzles bool   `json:"sync_nozzles,omitempty"`
 }
 
 func loadPrinterStore(dir, resources string, hosts *hostPolicy) (*printerStore, error) {
@@ -103,7 +104,7 @@ func (st *printerStore) config(sp storedPrinter) (*PrinterConfig, error) {
 		return nil, errors.New("bad id")
 	}
 	p := &PrinterConfig{Printer: sp.Printer, Name: sp.Name, Kind: sp.Kind, Host: sp.Host, Serial: sp.Serial, TLS: sp.TLS, Fingerprint: sp.Fingerprint,
-		URL: sp.URL, Auth: sp.Auth, Username: sp.Username, Slug: sp.Slug, WebUI: sp.WebUI, CredentialFile: filepath.Join(st.dir, sp.ID+".code"), id: sp.ID, hosts: st.hosts, model: sp.Model}
+		URL: sp.URL, Auth: sp.Auth, Username: sp.Username, Slug: sp.Slug, WebUI: sp.WebUI, SyncNozzles: sp.SyncNozzles && supportsNozzleSync(sp.Kind), CredentialFile: filepath.Join(st.dir, sp.ID+".code"), id: sp.ID, hosts: st.hosts, model: sp.Model}
 	if p.Kind != "bambu-lan" && p.Kind != "bambu-connect" && p.Kind != "flashforge" && p.Kind != "creality" {
 		u, err := hostURL(sp.URL)
 		if err != nil {
@@ -116,7 +117,7 @@ func (st *printerStore) config(sp storedPrinter) (*PrinterConfig, error) {
 
 func (st *printerStore) stored(p *PrinterConfig) storedPrinter {
 	return storedPrinter{ID: p.id, Printer: p.Printer, Name: p.Name, Kind: p.Kind, Host: p.Host, Serial: p.Serial, Model: p.model, TLS: p.TLS,
-		Fingerprint: p.Fingerprint, URL: p.URL, Auth: p.Auth, Username: p.Username, Slug: p.Slug, WebUI: p.WebUI}
+		Fingerprint: p.Fingerprint, URL: p.URL, Auth: p.Auth, Username: p.Username, Slug: p.Slug, WebUI: p.WebUI, SyncNozzles: p.SyncNozzles}
 }
 
 func (st *printerStore) save() error {
@@ -208,8 +209,9 @@ type connectionEdit struct {
 	Username   string  `json:"username"`
 	Slug       string  `json:"slug"`
 	Key        string  `json:"key"`
-	ClearKey   bool    `json:"clear_key"`
-	WebUI      *string `json:"web_ui"`
+	ClearKey    bool    `json:"clear_key"`
+	WebUI       *string `json:"web_ui"`
+	SyncNozzles *bool   `json:"sync_nozzles"`
 }
 
 func (b *connectionEdit) secret() string {
@@ -264,6 +266,11 @@ func (s *Server) editConfig(ctx context.Context, body *connectionEdit, sp stored
 		sp.WebUI = ""
 	} else if body.WebUI != nil {
 		sp.WebUI = strings.TrimSpace(*body.WebUI)
+	}
+	if !supportsNozzleSync(body.Kind) {
+		sp.SyncNozzles = false
+	} else if body.SyncNozzles != nil {
+		sp.SyncNozzles = *body.SyncNozzles
 	}
 	var u *url.URL
 	switch body.Kind {
@@ -362,6 +369,7 @@ func (s *Server) putConnection(w http.ResponseWriter, r *http.Request) {
 		sp.ID = prev.id
 		if prev.Kind == body.Kind {
 			sp.WebUI = prev.WebUI
+			sp.SyncNozzles = prev.SyncNozzles
 		}
 		if prev.Kind == "bambu-lan" && body.Kind == "bambu-lan" && prev.Host == body.Host && prev.Serial == body.Serial {
 			sp.TLS, sp.Fingerprint, sp.Model = prev.TLS, prev.Fingerprint, cmp.Or(body.Model, prev.model)
@@ -412,6 +420,9 @@ func (s *Server) putConnection(w http.ResponseWriter, r *http.Request) {
 	audit(map[string]any{"event": map[bool]string{true: "connection_edited", false: "connection_added"}[prev != nil], "printer": key, "kind": p.Kind, "client": s.clientIP(r)})
 	m.cameras.disconnect(key)
 	m.hub.changed()
+	if p.SyncNozzles {
+		go s.ensureSyncedNozzles(key)
+	}
 	writeJSON(w, map[bool]int{true: 200, false: 201}[prev == nil], p.view())
 }
 

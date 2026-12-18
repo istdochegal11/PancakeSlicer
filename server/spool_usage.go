@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -134,7 +135,13 @@ func (s *Server) sendUsage(j *Job, p *PrinterConfig, headMap [][2]int, trays map
 func (s *Server) wireSpoolUsage() {
 	hub := s.sends.hub
 	hub.mu.Lock()
-	hub.enrich = s.enrichTrays
+	hub.enrich = func(key string, st *PrinterStatus) {
+		s.enrichTrays(key, st)
+		if len(st.Nozzles) > 0 {
+			nozzles := slices.Clone(st.Nozzles)
+			go s.syncPrinterNozzles(key, nozzles)
+		}
+	}
 	hub.mu.Unlock()
 	h := s.sends.history
 	if h == nil {

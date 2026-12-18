@@ -43,6 +43,7 @@ type Server struct {
 	fontsErr      error
 	filamentSlots *filamentSlotStore
 	userHeadsMu   sync.Mutex
+	nozzleSyncMu  sync.Mutex
 	plugins       *pluginHost
 	spoolman      *spoolmanService
 }

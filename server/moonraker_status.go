@@ -90,8 +90,9 @@ func (s moonrakerStatus) activeExtruder() *moonrakerHeater {
 }
 
 type moonrakerHeater struct {
-	Temperature float64 `json:"temperature"`
-	Target      float64 `json:"target"`
+	Temperature    float64  `json:"temperature"`
+	Target         float64  `json:"target"`
+	NozzleDiameter *float64 `json:"nozzle_diameter"`
 }
 
 type moonrakerMetadata struct {
@@ -141,6 +142,11 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 		st.Bed = &Temp{Actual: s.Bed.Temperature, Target: s.Bed.Target}
 	}
 	st.Trays = s.Tasks.trays()
+	for i, heater := range []*moonrakerHeater{s.Extruder, s.Extruder1, s.Extruder2, s.Extruder3} {
+		if heater != nil && heater.NozzleDiameter != nil && *heater.NozzleDiameter >= 0.1 && *heater.NozzleDiameter <= 2 {
+			st.Nozzles = append(st.Nozzles, NozzleStatus{ID: i, Extruder: i, Diameter: *heater.NozzleDiameter})
+		}
+	}
 	return st, nil
 }
 
