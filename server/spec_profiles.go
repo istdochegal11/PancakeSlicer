@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -100,6 +101,7 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 	}
 	in := spec.Library
 	var lib *resolve.Library
+	targetExtruder := 0
 	if in != nil && (spec.Printer != nil || spec.Process != nil || spec.Filaments != nil) {
 		return errors.New("pass either library, or printer, process, and filaments")
 	}
@@ -179,10 +181,33 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 				printerCopy.Slots = slices.Clone(p.Slots)
 				libCopy.Printers[id] = &printerCopy
 				lib = &libCopy
-				for _, slot := range selection {
-					in.Filaments = append(in.Filaments, slot.Filament)
-					in.Slots = append(in.Slots, slot.ID)
-					printerCopy.Slots[p.SlotIndex(slot.ID)] = slot
+				singleToolheadSlot := p.Swap == "toolheads" && len(slotNames) == 1 && len(selection) == 1 &&
+					len(spec.Plate) == 0 && len(spec.Files) == 1 &&
+					!strings.EqualFold(filepath.Ext(spec.Files[0].Name), ".3mf") &&
+					spec.Operation == "" && !spec.Orient && spec.Calib == ""
+				targetIdx := -1
+				if singleToolheadSlot {
+					targetIdx = p.SlotIndex(selection[0].ID)
+				}
+				if targetIdx > 0 {
+					printerCopy.Slots[targetIdx] = selection[0]
+					for i, slot := range printerCopy.Slots {
+						if i != targetIdx {
+							if f := lib.Filament(slot.Filament); f == nil || !f.Live() {
+								slot.Filament = ""
+								printerCopy.Slots[i] = slot
+							}
+						}
+						in.Filaments = append(in.Filaments, slot.Filament)
+						in.Slots = append(in.Slots, slot.ID)
+					}
+					targetExtruder = targetIdx + 1
+				} else {
+					for _, slot := range selection {
+						in.Filaments = append(in.Filaments, slot.Filament)
+						in.Slots = append(in.Slots, slot.ID)
+						printerCopy.Slots[p.SlotIndex(slot.ID)] = slot
+					}
 				}
 			}
 		}
@@ -203,9 +228,13 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 	input := *in
 	input.UsedSlots = nil
 	var err error
-	input.UsedSlots, err = jobUsedSlots(spec, len(input.Filaments), in.UsedSlots)
-	if err != nil {
-		return err
+	if targetExtruder > 0 {
+		input.UsedSlots = []int{targetExtruder}
+	} else {
+		input.UsedSlots, err = jobUsedSlots(spec, len(input.Filaments), in.UsedSlots)
+		if err != nil {
+			return err
+		}
 	}
 	input.Saving = spec.Output == "3mf" && spec.Operation == ""
 	input.PlateNonplanar = resolve.PlateNonplanar(s.jobPlateSettings(spec))
@@ -225,6 +254,28 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 	if err != nil {
 		return err
 	}
+	if targetExtruder > 0 {
+		cx, cy, ok := bedCenter(resolved.Config["printable_area"])
+		if !ok {
+			return errors.New("printer profile is missing print bed dimensions")
+		}
+		plate, err := json.Marshal(map[string]any{
+			"objects": []map[string]any{{
+				"file":     spec.Files[0].Name,
+				"extruder": targetExtruder,
+				"x":        cx,
+				"y":        cy,
+			}},
+		})
+		if err != nil {
+			return err
+		}
+		spec.Plate = plate
+		if req.Filename == "" {
+			name := spec.Files[0].Name
+			req.Filename = strings.TrimSuffix(name, filepath.Ext(name))
+		}
+	}
 	req.Printer, req.Process, req.Filaments = resolved.Engine.Printer, resolved.Engine.Process, resolved.Engine.Filaments
 	req.Library = &input
 	encoded, err := json.Marshal(resolved.EngineValues())
@@ -233,6 +284,37 @@ func (s *Server) specProfiles(req *JobRequest, spec *SliceSpec) error {
 	}
 	req.Overrides, err = overrides(string(encoded))
 	return err
+}
+
+func bedCenter(raw json.RawMessage) (float64, float64, bool) {
+	points := resolve.ConfigList(raw)
+	if len(points) == 0 {
+		return 0, 0, false
+	}
+	var minX, minY, maxX, maxY float64
+	count := 0
+	for _, s := range points {
+		xy := strings.Split(strings.TrimSpace(s), "x")
+		if len(xy) != 2 {
+			continue
+		}
+		x, e1 := strconv.ParseFloat(strings.TrimSpace(xy[0]), 64)
+		y, e2 := strconv.ParseFloat(strings.TrimSpace(xy[1]), 64)
+		if e1 != nil || e2 != nil {
+			continue
+		}
+		if count == 0 {
+			minX, maxX, minY, maxY = x, x, y, y
+		} else {
+			minX, maxX = min(minX, x), max(maxX, x)
+			minY, maxY = min(minY, y), max(maxY, y)
+		}
+		count++
+	}
+	if count < 3 {
+		return 0, 0, false
+	}
+	return (minX + maxX) / 2, (minY + maxY) / 2, true
 }
 
 func (s *Server) inlineVariant(ref *ProfileRef) string {

@@ -174,6 +174,41 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 	if err != nil {
 		return nil, &resolveError{"printer", 0, "unresolved", err.Error()}
 	}
+	var slotNozzle, used []int
+	if in.extruders == nil {
+		slotNozzle, used, err = slotNozzles(printer, in.Slots)
+	} else {
+		slotNozzle, used, err = in.extruders, []int{}, nil
+		for _, e := range in.extruders {
+			if e < 0 || e >= len(printer.Nozzles) {
+				return nil, fmt.Errorf("Hmm, %s doesn't have a %d nozzle.", printer.Name, e+1)
+			}
+			if !slices.Contains(used, e) {
+				used = append(used, e)
+			}
+		}
+		slices.Sort(used)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(in.UsedSlots) > 0 && len(slotNozzle) > 0 {
+		var printValues map[string]json.RawMessage
+		if print != nil {
+			printValues = print.Values
+		}
+		if active := usedSlotNozzles(slotNozzle, in.UsedSlots, printValues, printer.PrintOverrides, in.Project.Process); len(active) > 0 {
+			used = active
+		}
+	}
+	if len(used) == 0 {
+		if len(printer.Nozzles) == 0 {
+			return nil, fmt.Errorf("%s has no nozzles configured.", printer.Name)
+		}
+		used = []int{0}
+	}
+	smallest := slices.MinFunc(used, func(a, b int) int { return cmp.Compare(printer.Nozzles[a].Diameter, printer.Nozzles[b].Diameter) })
+	baseMachine := sources[smallest]
 	var process *Preset
 	var printErr *resolveError
 	switch {
@@ -182,12 +217,20 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 	case print.Problem != nil:
 		printErr = &resolveError{"print", 0, "invalid_record", print.Problem.Message}
 	case print.Product != "":
-		if process = c.Resolve("prints", print.Product, machine.Name); process == nil {
+		if process = c.Resolve("prints", print.Product, baseMachine.Name); process == nil && baseMachine != machine {
+			baseMachine = machine
+			process = c.Resolve("prints", print.Product, baseMachine.Name)
+		}
+		if process == nil {
 			printErr = &resolveError{"print", 0, "unresolved", print.Name + " builds on " + print.Product + ", which isn't in the catalog. Pick its print settings again."}
 		}
 	default:
-		if process = c.standardPrint(machine); process == nil {
-			printErr = &resolveError{"print", 0, "no_default_print", fmt.Sprintf("%s for %s.", errNoDefaultPrint, machine.Name)}
+		if process = c.standardPrint(baseMachine); process == nil && baseMachine != machine {
+			baseMachine = machine
+			process = c.standardPrint(baseMachine)
+		}
+		if process == nil {
+			printErr = &resolveError{"print", 0, "no_default_print", fmt.Sprintf("%s for %s.", errNoDefaultPrint, baseMachine.Name)}
 		}
 	}
 	if printErr != nil {
@@ -198,8 +241,8 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 	}
 	out := newSliceConfig()
 	out.target = out.printer
-	out.Engine.Printer, out.Engine.Process = machine.Name, process.Product
-	out.Names.Variant, out.Names.Print, out.Names.Filaments = machine.Name, process.Name, []string{}
+	out.Engine.Printer, out.Engine.Process = baseMachine.Name, process.Product
+	out.Names.Variant, out.Names.Print, out.Names.Filaments = baseMachine.Name, process.Name, []string{}
 	layer := func(values map[string]json.RawMessage, source func(key string) string) {
 		for k, v := range values {
 			from := source(k)
@@ -223,14 +266,15 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 		}
 		return m
 	}
-	catalog(machine)
-	if v, ok := machine.Config["default_nozzle_volume_type"]; ok {
-		if _, set := machine.Config["nozzle_volume_type"]; !set {
-			out.put("nozzle_volume_type", v, machine.Layers["default_nozzle_volume_type"])
+	catalog(baseMachine)
+	if v, ok := baseMachine.Config["default_nozzle_volume_type"]; ok {
+		if _, set := baseMachine.Config["nozzle_volume_type"]; !set {
+			out.put("nozzle_volume_type", v, baseMachine.Layers["default_nozzle_volume_type"])
 			out.engineOverrides["nozzle_volume_type"] = true
 		}
 	}
-	for k, v := range nozzleValues(machine, sources, printer.Nozzles) {
+	hwSources, hwNozzles := orderedToolheadHardware(printer, sources, slotNozzle)
+	for k, v := range nozzleValues(baseMachine, hwSources, hwNozzles) {
 		out.put(k, v, "record")
 		out.engineOverrides[k] = true
 	}
@@ -249,35 +293,10 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 		out.engineOverrides[k] = true
 	}
 	set(print.Values, "record")
-	var slotNozzle, used []int
-	if in.extruders == nil {
-		slotNozzle, used, err = slotNozzles(printer, in.Slots)
-	} else {
-		slotNozzle, used, err = in.extruders, []int{}, nil
-		for _, e := range in.extruders {
-			if e < 0 || e >= len(printer.Nozzles) {
-				return nil, fmt.Errorf("Hmm, %s doesn't have a %d nozzle.", printer.Name, e+1)
-			}
-			if !slices.Contains(used, e) {
-				used = append(used, e)
-			}
-		}
-		slices.Sort(used)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(used) == 0 {
-		if len(printer.Nozzles) == 0 {
-			return nil, fmt.Errorf("%s has no nozzles configured.", printer.Name)
-		}
-		used = []int{0}
-	}
 	lo, hi, limit, err := heightRange(printer, sources, used)
 	if err != nil {
 		return nil, err
 	}
-	smallest := slices.MinFunc(used, func(a, b int) int { return cmp.Compare(printer.Nozzles[a].Diameter, printer.Nozzles[b].Diameter) })
 	height := in.LayerHeight
 	if height > hi+1e-9 {
 		return nil, fmt.Errorf("%g mm layers are taller than the %g mm max for %s (%g mm). Pick a smaller layer height!", height, hi, nozzleName(printer, limit), printer.Nozzles[limit].Diameter)
@@ -454,7 +473,7 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 		}
 	}
 	out.target = out.printer
-	swapConfig(out, printer, machine, len(keptNozzle))
+	swapConfig(out, printer, baseMachine, len(keptNozzle))
 	if err := mapSlotsToNozzles(out, printer, keptNozzle); err != nil {
 		return nil, &resolveError{"printer", 0, "unresolved", err.Error()}
 	}
@@ -464,9 +483,9 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 		if model == nil {
 			return nil, errors.New("This dynamic profile is missing its speed multipliers—try reloading your profiles.")
 		}
-		standard := c.standardPrint(machine)
+		standard := c.standardPrint(baseMachine)
 		if standard == nil {
-			return nil, fmt.Errorf("Dynamic speeds take their reference from the printer's Standard print settings: %w for %s.", errNoDefaultPrint, machine.Name)
+			return nil, fmt.Errorf("Dynamic speeds take their reference from the printer's Standard print settings: %w for %s.", errNoDefaultPrint, baseMachine.Name)
 		}
 		base := maps.Clone(standard.Config)
 		for _, f := range profileRules.SpeedFeatures {
@@ -544,11 +563,76 @@ func (c *Catalog) Job(lib *Library, in Request) (*SliceConfig, error) {
 		out.engineOverrides["nonplanar_head"] = true
 		out.target = out.print
 	}
-	out.Config["printer_settings_id"], out.Config["print_settings_id"] = must(json.Marshal(machine.Name)), must(json.Marshal(process.Name))
+	out.Config["printer_settings_id"], out.Config["print_settings_id"] = must(json.Marshal(baseMachine.Name)), must(json.Marshal(process.Name))
 	if printErr != nil {
 		return out, printErr
 	}
 	return out, nil
+}
+
+func usedSlotNozzles(slotNozzle []int, usedSlots []int, layers ...map[string]json.RawMessage) []int {
+	activeSlots := map[int]bool{}
+	add := func(slot int) {
+		if slot >= 1 && slot <= len(slotNozzle) {
+			activeSlots[slot-1] = true
+		}
+	}
+	for _, slot := range usedSlots {
+		add(slot)
+	}
+	for _, m := range layers {
+		for _, key := range printFilamentKeys {
+			n, _ := strconv.Atoi(FirstConfigText(m[key]))
+			add(n)
+		}
+	}
+	active := []int{}
+	for i, e := range slotNozzle {
+		if activeSlots[i] && !slices.Contains(active, e) {
+			active = append(active, e)
+		}
+	}
+	slices.Sort(active)
+	return active
+}
+
+func orderedToolheadHardware(printer *Printer, sources []*Preset, slotNozzle []int) ([]*Preset, []Nozzle) {
+	if printer.Swap != "toolheads" || len(slotNozzle) == 0 || len(sources) != len(printer.Nozzles) {
+		return sources, printer.Nozzles
+	}
+	identity := true
+	for i, e := range slotNozzle {
+		if e != i {
+			identity = false
+			break
+		}
+	}
+	if identity {
+		return sources, printer.Nozzles
+	}
+	order := make([]int, 0, len(printer.Nozzles))
+	seen := map[int]bool{}
+	for _, e := range slotNozzle {
+		if e >= 0 && e < len(printer.Nozzles) && len(order) < len(printer.Nozzles) {
+			order = append(order, e)
+			seen[e] = true
+		}
+	}
+	for e := range printer.Nozzles {
+		if !seen[e] && len(order) < len(printer.Nozzles) {
+			order = append(order, e)
+		}
+	}
+	if len(order) != len(printer.Nozzles) {
+		return sources, printer.Nozzles
+	}
+	orderedSources := make([]*Preset, len(order))
+	orderedNozzles := make([]Nozzle, len(order))
+	for i, e := range order {
+		orderedSources[i] = sources[e]
+		orderedNozzles[i] = printer.Nozzles[e]
+	}
+	return orderedSources, orderedNozzles
 }
 
 func withoutPlateSetup(values map[string]json.RawMessage) map[string]json.RawMessage {
