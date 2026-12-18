@@ -15,6 +15,7 @@ from urllib.parse import unquote
 from orca import _runtime
 
 from .environment import DEFAULT_SETTINGS, PACKAGE_DIR, Environment, describe_printers
+from .printkit import printables
 from .prompts import build_system_prompt
 
 log = logging.getLogger("print_chat")
@@ -158,6 +159,9 @@ class Controller:
         self.project = None
         self.project_known = False
         self.stopped = False
+        self.printables = printables.Auth(self.env.printables_auth, self.env.printables_access)
+        self.printables_login = None
+        self.printables_busy = None
 
     def start(self):
         self.thread.start()
@@ -225,6 +229,7 @@ class Controller:
         else:
             self._start_setup()
         self.loop.create_task(self._autosave())
+        self.loop.create_task(self._printables_refresh_loop())
 
     async def _shutdown(self):
         self.env.cancel()
@@ -564,7 +569,71 @@ class Controller:
 
     def _state(self):
         settings = self.settings()
-        return {"t": "state", "auth": self.auth, "setup": self.setup, "chats": self._list_chats(), "settings": settings, "env": self.env_info(), "project": self.project}
+        return {"t": "state", "auth": self.auth, "setup": self.setup, "chats": self._list_chats(), "settings": settings, "env": self.env_info(), "project": self.project,
+                "printables": self._printables_state()}
+
+    def _printables_state(self, extra=None):
+        state = self.printables.status()
+        login = self.printables_login
+        if login and not state.get("connected"):
+            state["url"] = login[1]
+            if self.printables_busy is login:
+                state["busy"] = True
+        state.update(extra or {})
+        return state
+
+    def _post_printables(self, extra=None):
+        self.post({"t": "printables", "printables": self._printables_state(extra)})
+
+    async def _printables_code(self, code):
+        login = self.printables_login
+        if not login:
+            self._post_printables({"error": "Bitte zuerst „Mit Printables verbinden“ wählen."})
+            return
+        if self.printables_busy is login:
+            return
+        self.printables_busy = login
+        self._post_printables()
+        result, error = None, None
+        try:
+            result = await asyncio.to_thread(printables.finish_login, login[0], code)
+        except printables.PrintablesError as exc:
+            error = str(exc)
+        except Exception as exc:
+            log.exception("printables login failed")
+            error = f"Anmeldung fehlgeschlagen: {exc}"
+        if self.printables_busy is login:
+            self.printables_busy = None
+        if self.printables_login is not login:
+            return
+        if error is None:
+            try:
+                await asyncio.to_thread(self.printables.store, result)
+            except OSError as exc:
+                error = f"Anmeldung konnte nicht gespeichert werden: {exc}"
+        if error is not None:
+            self._post_printables({"error": error})
+            return
+        self.printables_login = None
+        self._post_printables()
+        name = result["user"].get("name") or ""
+        self.post({"t": "toast", "level": "info", "text": f"Printables verbunden{' als ' + name if name else ''}."})
+
+    async def _refresh_printables(self):
+        was = self.printables.status().get("connected")
+        try:
+            ok = await asyncio.to_thread(self.printables.refresh)
+        except Exception as exc:
+            log.warning("printables refresh: %s", exc)
+            return
+        if was and not ok:
+            self._post_printables()
+            self.post({"t": "toast", "level": "error", "text": "Die Printables-Anmeldung ist abgelaufen. Bitte in den Einstellungen neu verbinden."})
+
+    async def _printables_refresh_loop(self):
+        while not self.stopped:
+            await self._refresh_printables()
+            await asyncio.sleep(60)
 
     async def _handle_safe(self, data):
         try:
@@ -654,6 +723,20 @@ class Controller:
             self._upload_cancel(msg.get("uid"))
         elif t == "file.resolve":
             await self._resolve(msg)
+        elif t == "printables.status":
+            self._post_printables()
+        elif t == "printables.login":
+            self.printables_login = printables.login_start()
+            self._post_printables()
+        elif t == "printables.code":
+            await self._printables_code(str(msg.get("code") or ""))
+        elif t == "printables.cancel":
+            self.printables_login = None
+            self._post_printables()
+        elif t == "printables.logout":
+            self.printables_login = None
+            await asyncio.to_thread(self.printables.logout)
+            self._post_printables()
         elif t == "settings.get":
             self.post({"t": "settings", "settings": self.settings()})
         elif t == "settings.save":
@@ -849,6 +932,7 @@ class Controller:
         error = "Der Agent ist nicht bereit."
         sent = False
         try:
+            await self._refresh_printables()
             settings = self.settings()
             printers = await self._printers(settings)
             content = await asyncio.to_thread(self._content, chat, text, files)

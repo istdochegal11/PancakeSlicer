@@ -4,7 +4,8 @@ import runpy
 import sys
 from pathlib import Path
 
-from . import api
+from . import api, library
+from .printables import PrintablesError
 
 
 def _bed(text):
@@ -474,6 +475,8 @@ def build_parser():
     i.add_argument("--min-area", type=float, default=4.0, help="ignore shapes smaller than this in mm²")
     i.add_argument("--margin", type=int, default=0, help="ignore a border of this many px (paper edges, shadows)")
     s.set_defaults(fn=cmd_image)
+
+    library.add_parser(sub)
     return p
 
 
@@ -481,7 +484,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     try:
         return args.fn(args) or 0
-    except api.ApiError as exc:
+    except (api.ApiError, PrintablesError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except (FileNotFoundError, ValueError) as exc:

@@ -1,6 +1,6 @@
 import { reactive } from 'vue';
 import { send, uid, waitFor } from './orca';
-import type { AuthState, ChatSummary, Env, FromPlugin, Item, ProjectRef, Settings, SetupState } from './protocol';
+import type { AuthState, ChatSummary, Env, FromPlugin, Item, PrintablesState, ProjectRef, Settings, SetupState } from './protocol';
 import { storageGet, storageSet } from './util';
 
 export type Toast = { id: number; level: 'info' | 'error'; text: string };
@@ -14,6 +14,7 @@ export const store = reactive({
   settings: { instructions: '', model: '', token: '', cleanup_days: 30 } as Settings,
   chats: [] as ChatSummary[],
   project: null as ProjectRef | null,
+  printables: { connected: false } as PrintablesState,
   scope: (storageGet('print-chat:scope') === 'all' ? 'all' : 'project') as 'project' | 'all',
   current: '',
   items: [] as Item[],
@@ -101,6 +102,7 @@ export function handle(m: FromPlugin) {
       store.settings = m.settings;
       store.chats = sortChats(m.chats);
       store.project = m.project;
+      if (m.printables) store.printables = m.printables;
       store.ready = true;
       if (store.current && !store.chats.some((c) => c.id === store.current)) clearCurrent();
       const cur = currentChat();
@@ -117,6 +119,7 @@ export function handle(m: FromPlugin) {
     case 'auth': store.auth = m.auth; break;
     case 'setup': store.setup = m.setup; break;
     case 'settings': store.settings = m.settings; break;
+    case 'printables': store.printables = m.printables; break;
     case 'chats':
       store.chats = sortChats(m.chats);
       if (store.current && !store.chats.some((c) => c.id === store.current)) clearCurrent();

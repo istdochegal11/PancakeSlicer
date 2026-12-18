@@ -50,6 +50,8 @@ class Environment:
         self.claude_dir = self.base / "claude"
         self.chats = self.base / "chats"
         self.state_file = self.base / "state.json"
+        self.printables_auth = self.base / "printables.json"
+        self.printables_access = self.base / "printables-access.json"
         self.server_bin = os.environ.get("ORCA_PLUGINHOST_SERVER_BIN") or shutil.which("pancakeslicer") or ""
         self.server_url = (os.environ.get("ORCA_PLUGINHOST_SERVER_URL") or "").rstrip("/")
         self.host_python = sys.executable
@@ -165,6 +167,7 @@ class Environment:
             "BASH_MAX_TIMEOUT_MS": "3600000",
             "PRINTKIT_SERVER_BIN": self.server_bin,
             "PRINTKIT_PYTHON": str(self.python),
+            "PRINTKIT_PRINTABLES_AUTH": str(self.printables_access),
         }
         for key in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
             if os.environ.get(key):

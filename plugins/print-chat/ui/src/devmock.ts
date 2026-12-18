@@ -27,6 +27,9 @@ export function install() {
       else if (m.t === 'file.resolve') out({ t: 'file', req: m.req, ok: true, id: 'cube', name: (m.path ?? 'x').split('/').pop() ?? 'x', size: cube.length, kind: 'model', ext: 'stl' });
       else if (m.t === 'upload.chunk') out({ t: 'upload.ack', uid: m.uid, seq: m.seq });
       else if (m.t === 'upload.end') out({ t: 'upload.done', uid: m.uid, file: { name: 'upload.stl', path: 'uploads/upload.stl', size: 1 } });
+      else if (m.t === 'printables.status' || m.t === 'printables.cancel' || m.t === 'printables.logout') out({ t: 'printables', printables: { connected: false } });
+      else if (m.t === 'printables.login') out({ t: 'printables', printables: { connected: false, url: 'https://account.prusa3d.com/o/authorize/?client_id=dev' } });
+      else if (m.t === 'printables.code') out({ t: 'printables', printables: { connected: true, user: 'dev' } });
       else if (m.t === 'settings.get' || m.t === 'settings.save') out({ t: 'settings', settings: m.t === 'settings.save' ? m.settings : { instructions: '', model: '', token: '', cleanup_days: 30 } });
       else if (m.t === 'send') {
         const user: Item = { id: `u${Date.now()}`, role: 'user', text: m.text, files: [], at: Date.now() / 1000 };

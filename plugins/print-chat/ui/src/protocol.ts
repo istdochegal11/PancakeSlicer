@@ -50,6 +50,8 @@ export type Settings = { instructions: string; model: string; token: string; cle
 
 export type Env = { bash: boolean; server: boolean; version: string };
 
+export type PrintablesState = { connected: boolean; user?: string; url?: string; busy?: boolean; error?: string };
+
 export type FileKind = 'model' | 'image' | 'pdf' | 'other';
 
 export type ToPlugin =
@@ -73,10 +75,15 @@ export type ToPlugin =
   | { t: 'upload.cancel'; uid: string }
   | { t: 'file.resolve'; req: string; chat: string; path?: string; snap?: string }
   | { t: 'settings.get' }
-  | { t: 'settings.save'; settings: Settings };
+  | { t: 'settings.save'; settings: Settings }
+  | { t: 'printables.status' }
+  | { t: 'printables.login' }
+  | { t: 'printables.code'; code: string }
+  | { t: 'printables.cancel' }
+  | { t: 'printables.logout' };
 
 export type FromPlugin =
-  | { t: 'state'; auth: AuthState; setup: SetupState; chats: ChatSummary[]; settings: Settings; env: Env; project: ProjectRef | null }
+  | { t: 'state'; auth: AuthState; setup: SetupState; chats: ChatSummary[]; settings: Settings; env: Env; project: ProjectRef | null; printables?: PrintablesState }
   | { t: 'project'; project: ProjectRef | null }
   | { t: 'auth'; auth: AuthState }
   | { t: 'setup'; setup: SetupState }
@@ -91,6 +98,7 @@ export type FromPlugin =
   | { t: 'file'; req: string; ok: true; id: string; name: string; size: number; kind: FileKind; ext: string; previewId?: string }
   | { t: 'file'; req: string; ok: false; message: string }
   | { t: 'settings'; settings: Settings }
+  | { t: 'printables'; printables: PrintablesState }
   | { t: 'toast'; level: 'info' | 'error'; text: string };
 
 export const UPLOAD_CHUNK = 4 * 1024 * 1024;

@@ -4,6 +4,7 @@ import { request } from '../orca';
 import { store, toast } from '../store';
 import type { Settings } from '../protocol';
 import Icon from './Icon.vue';
+import PrintablesConnect from './PrintablesConnect.vue';
 
 const emit = defineEmits<{ close: [] }>();
 const PRESETS = ['', 'sonnet', 'opus', 'haiku'];
@@ -79,6 +80,7 @@ async function save() {
           <input v-model="form.token" type="password" autocomplete="off" spellcheck="false">
           <small class="muted">Nur nötig, wenn der Server Zugriffstokens verlangt (Scopes read, slice, print).</small>
         </label>
+        <PrintablesConnect />
         <footer>
           <button type="button" @click="emit('close')">Abbrechen</button>
           <button type="submit" class="primary" :disabled="saving">{{ saving ? 'Speichere…' : 'Speichern' }}</button>
