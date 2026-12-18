@@ -251,6 +251,10 @@ def detect_sheet(path, paper="a4", out=None, px_per_mm=10.0):
     return rectify(path, corners, size, out, px_per_mm)
 
 
+def _round(value, digits):
+    return round(float(value), digits)
+
+
 SVG_SUFFIXES = (".svg", ".svgz")
 SVG_RENDER_PX = 3000
 SVG_PAD_PX = 40
@@ -327,7 +331,7 @@ def contour(path, out=None, px_per_mm=None, threshold=None, invert=False, simpli
 
     def poly(c):
         approx = cv2.approxPolyDP(c, eps, True).reshape(-1, 2).astype(float)
-        return [[round((x - pad) * scale, 3), round((top - y) * scale, 3)] for x, y in approx]
+        return [[_round((x - pad) * scale, 3), _round((top - y) * scale, 3)] for x, y in approx]
 
     def fit(c):
         area = cv2.contourArea(c)
@@ -336,10 +340,10 @@ def contour(path, out=None, px_per_mm=None, threshold=None, invert=False, simpli
         out = {}
         if peri > 0 and 4 * math.pi * area / (peri * peri) > 0.88:
             d = 2 * math.sqrt(area / math.pi)
-            out["circle"] = {"center": [round((cx - pad) * scale, 3), round((top - cy) * scale, 3)], "d": round(d * scale, 3)}
+            out["circle"] = {"center": [_round((cx - pad) * scale, 3), _round((top - cy) * scale, 3)], "d": _round(d * scale, 3)}
         (rx, ry), (rw, rh), angle = cv2.minAreaRect(c)
         if rw * rh > 0 and area / (rw * rh) > 0.95:
-            out["rect"] = {"center": [round((rx - pad) * scale, 3), round((top - ry) * scale, 3)], "size": [round(rw * scale, 3), round(rh * scale, 3)], "angle": round(-angle, 2)}
+            out["rect"] = {"center": [_round((rx - pad) * scale, 3), _round((top - ry) * scale, 3)], "size": [_round(rw * scale, 3), _round(rh * scale, 3)], "angle": _round(-angle, 2)}
         return out
 
     shapes = []
@@ -355,9 +359,9 @@ def contour(path, out=None, px_per_mm=None, threshold=None, invert=False, simpli
                     holes.append({"points": poly(contours[child]), **fit(contours[child])})
                 child = hier[child][0]
             x, y, bw, bh = cv2.boundingRect(c)
-            shapes.append({"outer": poly(c), "holes": holes, "area": round(cv2.contourArea(c) * scale * scale, 2),
-                           "bbox": [round(bw * scale, 2), round(bh * scale, 2)],
-                           "bbox_min": [round((x - pad) * scale, 3), round((top - y - bh) * scale, 3)], **fit(c)})
+            shapes.append({"outer": poly(c), "holes": holes, "area": _round(cv2.contourArea(c) * scale * scale, 2),
+                           "bbox": [_round(bw * scale, 2), _round(bh * scale, 2)],
+                           "bbox_min": [_round((x - pad) * scale, 3), _round((top - y - bh) * scale, 3)], **fit(c)})
     shapes.sort(key=lambda s: s["area"], reverse=True)
     base = out or _out(path, None, "contour", "")
     base = str(Path(base).with_suffix(""))
