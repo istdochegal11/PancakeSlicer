@@ -86,12 +86,18 @@ function pick(e: Event) {
 
 const stamp = () => new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
 
+function photoExt(f: File) {
+  const fromName = /\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1];
+  const fromType = /^image\/([a-z0-9]+)/i.exec(f.type)?.[1];
+  return (fromName || fromType || 'jpg').toLowerCase().replace('jpeg', 'jpg');
+}
+
 function shoot(e: Event) {
   const input = e.target as HTMLInputElement;
   const files = [...(input.files ?? [])];
   input.value = '';
   const at = stamp();
-  void addFiles(files.map((f, i) => new File([f], `foto-${at}${i ? `-${i}` : ''}.${(f.name.split('.').pop() || f.type.split('/')[1] || 'jpg').toLowerCase().replace('jpeg', 'jpg')}`, { type: f.type, lastModified: f.lastModified })));
+  void addFiles(files.map((f, i) => new File([f], `foto-${at}${i ? `-${i}` : ''}.${photoExt(f)}`, { type: f.type, lastModified: f.lastModified })));
 }
 
 function paste(e: ClipboardEvent) {
