@@ -32,8 +32,8 @@ const cliHelp = `pancakeslicer COMMAND [flags]   (PANCAKE_URL, PANCAKE_TOKEN; --
   inspect SLICE                         compact diagnostic audit (hotspots, flow, non-planar proof)
   compare SLICE_A SLICE_B               metric delta between two slices
   preview SLICE [-o OUT.png] [--mode sheet|layer] [--layer N|--z MM] [--color-by feature|speed|flow|extruder|z_delta] [--compare-to B]
-  print FILE --printer SAVED [--slot S]...   slice and start on a saved printer
-  send SLICE --printer SAVED [--no-start]
+  print FILE --printer SAVED [--slot S]... [--map F:H,...]   slice and start on a saved printer
+  send SLICE --printer SAVED [--no-start] [--map F:H,...]   --map puts filament F on Snapmaker U1 head H (0-based)
   send FILE.gcode|FILE.gcode.3mf --printer SAVED [--start]   upload a file you already have
   status [--printer SAVED]              service health or live printer status
   jobs                                  list slices
@@ -56,6 +56,7 @@ const cliHelp = `pancakeslicer COMMAND [flags]   (PANCAKE_URL, PANCAKE_TOKEN; --
   library get | import FILE... | export --data JSON|@FILE [-o OUT]
   token create --name N --scopes read,slice,print,admin | list | revoke ID
   api METHOD PATH [--data JSON|@FILE|-|--file FILE] [--header "K: V"]... [-o FILE]   any endpoint in /api/v1/openapi.json
+  tool [NAME [--PARAM VALUE]... [--data JSON|@FILE|-] [-o FILE]]   run any MCP tool; without NAME lists them
 
   --url U and --token T work before or after any command.`
 
@@ -110,6 +111,8 @@ func runCLI(args []string) int {
 		err = cliLibrary(args[1:])
 	case "api":
 		err = cliAPI(args[1:])
+	case "tool", "tools":
+		err = cliTool(args[1:])
 	case "inspect", "compare":
 		err = cliInspect(args[0], args[1:])
 	case "preview":
@@ -516,6 +519,7 @@ func cliSlice(verb string, args []string) error {
 	timeout := flags.Duration("timeout", time.Hour, "maximum time to wait")
 	asJSON := flags.Bool("json", false, "print the API JSON")
 	plate := flags.Int("plate-index", 0, "one-based 3MF plate index")
+	headMapText := flags.String("map", "", "0-based filament:head pairs for a Snapmaker U1, such as 0:2,1:0 (print only)")
 	var filaments, inlineFilaments, overrides, slots multi
 	flags.Var(&slots, "slot", "printer slot number, tray (ams0.2, ext.L) or slot id, repeat for more")
 	flags.Var(&filaments, "filament", "filament id or name, repeat in slot order")
@@ -530,6 +534,10 @@ func cliSlice(verb string, args []string) error {
 	}
 	if verb == "print" && *printer == "" {
 		return usage("print needs --printer with a saved printer ID")
+	}
+	headMap, ok := parseFilamentMap(*headMapText)
+	if !ok || (verb != "print" && len(headMap) > 0) {
+		return usage("--map takes 0-based filament:head pairs such as 0:2,1:0 and only works with print")
 	}
 	spec := SliceSpec{Method: *method, Output: *output, Slots: slots, Settings: map[string]json.RawMessage{}}
 	if *plate != 0 {
@@ -628,7 +636,7 @@ func cliSlice(verb string, args []string) error {
 		return &cliError{code, fmt.Sprintf("slice %s %s: %s", view.ID, view.State, view.Error)}
 	}
 	if verb == "print" {
-		return c.send(view.ID, connection, true)
+		return c.send(view.ID, connection, true, headMap)
 	}
 	gcode, err := c.link(view.Links["gcode"])
 	if err != nil {
@@ -681,7 +689,7 @@ func (c *client) startLocal(data, tool, resources string) (func(), error) {
 	return func() { server.Close(); jobs.Shutdown(); os.RemoveAll(jobRoot) }, nil
 }
 
-func (c *client) send(id, printer string, start bool) error {
+func (c *client) send(id, printer string, start bool, headMap [][2]int) error {
 	if printer == "" {
 		return usage("send needs a saved printer ID")
 	}
@@ -693,8 +701,12 @@ func (c *client) send(id, printer string, start bool) error {
 		printer = conn.Printer
 	}
 	path := "/api/v1/slices/" + url.PathEscape(id) + "/send"
+	body := map[string]any{"printer": printer, "start": start}
+	if len(headMap) > 0 {
+		body["head_map"] = headMap
+	}
 	var transfer Transfer
-	if _, err := c.do("POST", path, map[string]any{"printer": printer, "start": start}, nil, &transfer); err != nil {
+	if _, err := c.do("POST", path, body, nil, &transfer); err != nil {
 		return err
 	}
 	return c.follow(path, transfer)
@@ -857,6 +869,7 @@ func cliResource(verb string, args []string) error {
 	noStart := flags.Bool("no-start", false, "upload a slice without starting the print")
 	startFile := flags.Bool("start", false, "start the print after uploading a G-code file")
 	name := flags.String("name", "", "file name for import-url")
+	headMapText := flags.String("map", "", "0-based filament:head pairs for a Snapmaker U1 slice, such as 0:2,1:0")
 	pos, err := parseInterspersed(flags.FlagSet, args)
 	if err != nil {
 		return err
@@ -874,8 +887,15 @@ func cliResource(verb string, args []string) error {
 		if len(pos) != 1 {
 			return usage("send needs a slice ID or a .gcode file")
 		}
+		headMap, ok := parseFilamentMap(*headMapText)
+		if !ok {
+			return usage("--map takes 0-based filament:head pairs such as 0:2,1:0")
+		}
 		if jobIDPattern.MatchString(pos[0]) {
-			return c.send(pos[0], *printer, !*noStart)
+			return c.send(pos[0], *printer, !*noStart, headMap)
+		}
+		if len(headMap) > 0 {
+			return usage("--map only works when sending a slice ID")
 		}
 		return c.sendFile(pos[0], *printer, *startFile)
 	case "import-url":
@@ -889,6 +909,9 @@ func cliResource(verb string, args []string) error {
 			return cmp.Or(err, usage("resolve needs --data"))
 		}
 		return c.show("POST", "/api/v1/resolve", body)
+	}
+	if *headMapText != "" {
+		return usage("--map only works with send")
 	}
 	if len(pos) != 0 {
 		return usage("%s doesn't take positional arguments—use flags only", verb)
