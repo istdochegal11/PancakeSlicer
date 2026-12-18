@@ -556,7 +556,7 @@ func (s *Server) getSendPlan(w http.ResponseWriter, r *http.Request) {
 	if j == nil {
 		return
 	}
-	p := s.sends.printer(r.URL.Query().Get("printer"))
+	p := s.connectionFor(r.URL.Query().Get("printer"))
 	if p == nil || p.Kind != "bambu-lan" {
 		fail(w, 404, "printer_isnt_connected_over")
 		return
@@ -592,7 +592,7 @@ func (s *Server) getU1SendPlan(w http.ResponseWriter, r *http.Request) {
 	if j == nil {
 		return
 	}
-	p := s.sends.printer(r.URL.Query().Get("printer"))
+	p := s.connectionFor(r.URL.Query().Get("printer"))
 	if p == nil || p.Kind != "moonraker" {
 		fail(w, 404, "printer_isnt_connected_over")
 		return
@@ -657,7 +657,7 @@ func (s *Server) sendJob(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "expected_printer_printer_setup")
 		return
 	}
-	p := s.sends.printer(body.Printer)
+	p := s.connectionFor(body.Printer)
 	if p == nil {
 		fail(w, 404, "printer_isnt_connected_add")
 		return

@@ -236,6 +236,7 @@ func mcpTools() []mcpTool {
 			"file_path": str("Local .gcode or .gcode.3mf file path to upload (mutually exclusive with job_id)."),
 			"printer":   str("Saved printer ID or name."),
 			"start":     boo("Start printing immediately after upload (default true for job_id, false for file_path)."),
+			"map":       str("Optional 0-based filament:head pairs for a Snapmaker U1 job, such as 0:2,1:0 (same format as filament_check). Omit to print filament n on head n."),
 			"confirm":   boo("Must be true to send to the printer."),
 		}, "printer", "confirm")},
 		{Name: "printer_control", Description: "Pause, resume, or stop a print on a saved printer. Requires confirm=true.", InputSchema: obj(map[string]any{
@@ -789,6 +790,7 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 			FilePath string `json:"file_path"`
 			Printer  string `json:"printer"`
 			Start    *bool  `json:"start"`
+			Map      string `json:"map"`
 			Confirm  bool   `json:"confirm"`
 		}
 		if err := json.Unmarshal(rawArgs, &in); err != nil || in.Printer == "" || (in.JobID == "") == (in.FilePath == "") {
@@ -800,6 +802,13 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 		id, err := m.resolvePrinterID(c, in.Printer)
 		if err != nil {
 			return mcpErr(err.Error())
+		}
+		headMap, ok := parseFilamentMap(in.Map)
+		if !ok {
+			return mcpErr("map must be 0-based filament:head pairs such as 0:2,1:0")
+		}
+		if in.FilePath != "" && len(headMap) > 0 {
+			return mcpErr("map only works with job_id")
 		}
 		if in.FilePath != "" {
 			f, err := os.Open(in.FilePath)
@@ -823,7 +832,11 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 			start = *in.Start
 		}
 		var out json.RawMessage
-		if _, err := c.do("POST", "/api/v1/slices/"+url.PathEscape(in.JobID)+"/send", map[string]any{"printer": id, "start": start}, nil, &out); err != nil {
+		body := map[string]any{"printer": id, "start": start}
+		if len(headMap) > 0 {
+			body["head_map"] = headMap
+		}
+		if _, err := c.do("POST", "/api/v1/slices/"+url.PathEscape(in.JobID)+"/send", body, nil, &out); err != nil {
 			return mcpErr(err.Error())
 		}
 		return mcpText(out)

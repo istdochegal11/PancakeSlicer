@@ -134,7 +134,7 @@ func (h *cameraHub) subscribe(p *PrinterConfig, camera cameraSource) (<-chan cam
 }
 
 func (s *Server) printerCameras(w http.ResponseWriter, r *http.Request) {
-	p := s.sends.printer(r.PathValue("printer"))
+	p := s.connectionFor(r.PathValue("printer"))
 	if p == nil {
 		fail(w, 404, "printer_doesnt_have_network")
 		return
@@ -149,7 +149,7 @@ func (s *Server) printerCameras(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"cameras": cameras})
 }
 func (s *Server) printerCamera(w http.ResponseWriter, r *http.Request) {
-	p := s.sends.printer(r.PathValue("printer"))
+	p := s.connectionFor(r.PathValue("printer"))
 	if p == nil {
 		fail(w, 404, "printer_doesnt_have_network")
 		return

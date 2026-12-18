@@ -29,9 +29,15 @@ type moonrakerStatus struct {
 	Display struct {
 		Progress *float64 `json:"progress"`
 	} `json:"display_status"`
-	Extruder *moonrakerHeater    `json:"extruder"`
-	Bed      *moonrakerHeater    `json:"heater_bed"`
-	Tasks    *moonrakerTaskHeads `json:"print_task_config"`
+	Toolhead struct {
+		Extruder string `json:"extruder"`
+	} `json:"toolhead"`
+	Extruder  *moonrakerHeater    `json:"extruder"`
+	Extruder1 *moonrakerHeater    `json:"extruder1"`
+	Extruder2 *moonrakerHeater    `json:"extruder2"`
+	Extruder3 *moonrakerHeater    `json:"extruder3"`
+	Bed       *moonrakerHeater    `json:"heater_bed"`
+	Tasks     *moonrakerTaskHeads `json:"print_task_config"`
 }
 
 type moonrakerTaskHeads struct {
@@ -75,6 +81,14 @@ func (c *moonrakerTaskHeads) trays() []AMSTray {
 	return trays
 }
 
+func (s moonrakerStatus) activeExtruder() *moonrakerHeater {
+	heater := map[string]*moonrakerHeater{"extruder1": s.Extruder1, "extruder2": s.Extruder2, "extruder3": s.Extruder3}[s.Toolhead.Extruder]
+	if heater == nil {
+		return s.Extruder
+	}
+	return heater
+}
+
 type moonrakerHeater struct {
 	Temperature float64 `json:"temperature"`
 	Target      float64 `json:"target"`
@@ -94,7 +108,7 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 			Status moonrakerStatus `json:"status"`
 		} `json:"result"`
 	}
-	code, err := h.call(ctx, "GET", base.JoinPath("/printer/objects/query").String()+"?print_stats&virtual_sdcard&display_status&extruder&heater_bed&print_task_config="+moonrakerTaskFields, nil, &q)
+	code, err := h.call(ctx, "GET", base.JoinPath("/printer/objects/query").String()+"?print_stats&virtual_sdcard&display_status&toolhead=extruder&extruder&extruder1&extruder2&extruder3&heater_bed&print_task_config="+moonrakerTaskFields, nil, &q)
 	if err != nil {
 		if code == http.StatusServiceUnavailable || code == http.StatusBadRequest {
 			st.State, st.Detail = "error", err.Error()
@@ -120,8 +134,8 @@ func statusMoonraker(ctx context.Context, h *hostSession, base *url.URL) (Printe
 		}
 	}
 	applyMoonrakerJob(&st, s, metadata)
-	if s.Extruder != nil {
-		st.Nozzle = &Temp{Actual: s.Extruder.Temperature, Target: s.Extruder.Target}
+	if heater := s.activeExtruder(); heater != nil {
+		st.Nozzle = &Temp{Actual: heater.Temperature, Target: heater.Target}
 	}
 	if s.Bed != nil {
 		st.Bed = &Temp{Actual: s.Bed.Temperature, Target: s.Bed.Target}

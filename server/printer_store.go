@@ -651,7 +651,7 @@ func (m *SendManager) setModel(p *PrinterConfig, model string) {
 }
 
 func (s *Server) amsConnection(w http.ResponseWriter, r *http.Request) {
-	p := s.sends.printer(r.PathValue("printer"))
+	p := s.connectionFor(r.PathValue("printer"))
 	if p == nil || p.Kind != "bambu-lan" {
 		fail(w, 404, "printer_doesnt_have_bambu")
 		return
@@ -682,7 +682,7 @@ func (s *Server) amsConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) controlConnection(w http.ResponseWriter, r *http.Request) {
-	p := s.sends.printer(r.PathValue("printer"))
+	p := s.connectionFor(r.PathValue("printer"))
 	if p == nil || p.Kind == "bambu-connect" {
 		fail(w, 404, "printer_doesnt_have_network_2")
 		return

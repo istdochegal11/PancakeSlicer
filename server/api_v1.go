@@ -364,11 +364,12 @@ func (s *Server) v1Routes(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /api/openapi.json", s.openAPI)
 	mux.HandleFunc("GET /api/printers/{id}/status", func(w http.ResponseWriter, r *http.Request) {
-		id := r.PathValue("id")
-		if s.sends.printer(id) == nil {
+		p := s.connectionFor(r.PathValue("id"))
+		if p == nil {
 			fail(w, 404, "printer_isnt_connected_add")
 			return
 		}
+		id := p.Printer
 		status, ok := s.sends.hub.watched(r.Context(), id, 10*time.Second, func(st PrinterStatus) bool { return st.State != "connecting" })
 		if !ok {
 			status = PrinterStatus{Printer: id, State: "unknown"}

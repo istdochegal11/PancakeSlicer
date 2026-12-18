@@ -102,7 +102,7 @@ func (c *BambuControls) command(in bambuControlRequest) (map[string]any, error) 
 }
 
 func (s *Server) deviceControl(w http.ResponseWriter, r *http.Request) {
-	p := s.sends.printer(r.PathValue("printer"))
+	p := s.connectionFor(r.PathValue("printer"))
 	if p == nil || p.Kind == "bambu-connect" {
 		fail(w, 404, "printer_doesnt_have_active")
 		return
