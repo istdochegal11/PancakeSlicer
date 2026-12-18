@@ -355,10 +355,24 @@ func (m *mcpServer) resolvePrinterID(c *client, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if conn == nil {
-		return name, nil
+	if conn != nil {
+		return conn.Printer, nil
 	}
-	return conn.Printer, nil
+	var printers struct {
+		Library map[string]struct {
+			Name string `json:"name"`
+		} `json:"library"`
+	}
+	if _, err := c.do("GET", "/api/v1/printers", nil, nil, &printers); err == nil {
+		if _, ok := printers.Library[name]; !ok {
+			for id, p := range printers.Library {
+				if strings.EqualFold(strings.TrimSpace(p.Name), strings.TrimSpace(name)) {
+					return id, nil
+				}
+			}
+		}
+	}
+	return name, nil
 }
 
 func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult {
@@ -964,7 +978,11 @@ func (m *mcpServer) callTool(name string, rawArgs json.RawMessage) mcpCallResult
 		if err := json.Unmarshal(rawArgs, &in); err != nil {
 			return mcpErr(err.Error())
 		}
-		id, ok := mcpWholeValue(in["id"])
+		raw := in["id"]
+		if raw == nil {
+			raw = in[map[bool]string{true: "spool_id", false: "filament_id"}[name == "spool_update"]]
+		}
+		id, ok := mcpWholeValue(raw)
 		if !ok || id <= 0 {
 			return mcpErr("id is required")
 		}
