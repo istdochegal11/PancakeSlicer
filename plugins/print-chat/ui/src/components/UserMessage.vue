@@ -4,7 +4,7 @@ import { formatSize, kindOf } from '../util';
 import Icon from './Icon.vue';
 
 defineProps<{ item: UserItem }>();
-const icon = (p: string) => ({ model: 'cube', image: 'image', pdf: 'file', other: 'file' })[kindOf(p)];
+const icon = (p: string) => ({ model: 'cube', gcode: 'layers', image: 'image', pdf: 'file', other: 'file' })[kindOf(p)];
 </script>
 
 <template>

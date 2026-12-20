@@ -8,7 +8,7 @@ import Icon from './Icon.vue';
 
 const props = defineProps<{ file: FileInfo | null; name: string; path: string }>();
 const kind = computed(() => (props.file?.kind === 'model' || kindOf(props.path) === 'model' ? 'model' : kindOf(props.path)));
-const icon = computed(() => ({ model: 'cube', image: 'image', pdf: 'file', other: 'file' })[kind.value]);
+const icon = computed(() => ({ model: 'cube', gcode: 'layers', image: 'image', pdf: 'file', other: 'file' })[kind.value]);
 const busy = ref('');
 
 async function run(what: 'download' | 'import') {

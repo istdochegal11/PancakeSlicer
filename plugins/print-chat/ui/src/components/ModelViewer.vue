@@ -1,20 +1,3 @@
-<script lang="ts">
-const MAX_AWAKE = 6;
-const awakeQueue: Array<() => void> = [];
-
-function claim(fn: () => void) {
-  const i = awakeQueue.indexOf(fn);
-  if (i >= 0) awakeQueue.splice(i, 1);
-  awakeQueue.push(fn);
-  while (awakeQueue.length > MAX_AWAKE) awakeQueue.shift()?.();
-}
-
-function unclaim(fn: () => void) {
-  const i = awakeQueue.indexOf(fn);
-  if (i >= 0) awakeQueue.splice(i, 1);
-}
-</script>
-
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as THREE from 'three';
@@ -26,6 +9,7 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import type { FileInfo } from '../files';
+import { claim, unclaim } from '../gl-budget';
 import { downloadFile, fetchFile, importFile } from '../orca';
 import { toast } from '../store';
 import { extOf, formatMm } from '../util';

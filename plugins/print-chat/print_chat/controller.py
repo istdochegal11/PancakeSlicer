@@ -29,6 +29,7 @@ LINK = re.compile(r"!?\[[^\]]*\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))
 URI_RESERVED = re.compile(r"%(?=(?:23|24|26|2[bBcCfF]|3[aAbBdDfF]|40))")
 MODEL_EXT = {"stl", "3mf", "obj", "ply", "glb", "gltf", "step", "stp"}
 IMAGE_EXT = {"png", "jpg", "jpeg", "webp", "gif", "svg"}
+GCODE_EXT = {"gcode", "gcode.3mf"}
 IMAGE_MEDIA = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
 MAX_INLINE_IMAGE = 4 * 1024 * 1024
 MAX_INLINE_PDF = 24 * 1024 * 1024
@@ -69,6 +70,8 @@ def snap_ext(name):
 def kind_of(ext):
     if ext in MODEL_EXT:
         return "model"
+    if ext in GCODE_EXT:
+        return "gcode"
     if ext in IMAGE_EXT:
         return "image"
     if ext == "pdf":
@@ -497,7 +500,7 @@ class Controller:
         refs = dict(item.get("refs") or {})
         text = "\n".join(p.get("text", "") for p in item.get("parts", []) if p.get("type") == "text")
         for m in LINK.finditer(text):
-            ref = decode_uri((m.group(1) or m.group(2) or "").strip())
+            ref = decode_uri((m.group(1) or m.group(2) or "").strip().split("?", 1)[0])
             while ref.startswith("./"):
                 ref = ref[2:]
             if not ref or re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.I) or ref.startswith("#") or ref in refs:

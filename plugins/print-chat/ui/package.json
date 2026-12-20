@@ -9,6 +9,7 @@
     "build": "vue-tsc --noEmit -p tsconfig.json && vite build"
   },
   "dependencies": {
+    "fflate": "0.8.4",
     "markdown-it": "14.3.3",
     "three": "0.187.0",
     "vue": "3.5.47"

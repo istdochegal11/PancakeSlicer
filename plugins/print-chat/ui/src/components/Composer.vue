@@ -135,7 +135,7 @@ function key(e: KeyboardEvent) {
   }
 }
 
-const icon = (name: string) => ({ model: 'cube', image: 'image', pdf: 'file', other: 'file' })[kindOf(name)];
+const icon = (name: string) => ({ model: 'cube', gcode: 'layers', image: 'image', pdf: 'file', other: 'file' })[kindOf(name)];
 const pct = (u: Upload) => (u.size ? Math.round((u.sent / u.size) * 100) : 100);
 
 defineExpose({ addFiles });

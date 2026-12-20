@@ -3,7 +3,7 @@ import type { Token } from 'markdown-it';
 
 export type Segment =
   | { kind: 'html'; key: string; html: string }
-  | { kind: 'embed'; key: string; path: string; alt: string; link: boolean }
+  | { kind: 'embed'; key: string; path: string; query: string; alt: string; link: boolean }
   | { kind: 'buttons'; key: string; buttons: PromptButton[] };
 
 export type PromptButton = { label: string; prompt: string };
@@ -23,10 +23,15 @@ const remote = (s: string) => /^[a-z][a-z0-9+.-]*:/i.test(s) || s.startsWith('//
 
 export function localPath(raw: string | null | undefined): string | null {
   if (!raw || raw.startsWith('#') || remote(raw)) return null;
-  let p = raw;
-  try { p = decodeURI(raw); } catch { }
+  let p = raw.split('?', 1)[0];
+  try { p = decodeURI(p); } catch { }
   p = p.replace(/^\.\/+/, '');
   return p || null;
+}
+
+export function refQuery(raw: string | null | undefined): string {
+  const i = raw?.indexOf('?') ?? -1;
+  return i < 0 ? '' : raw!.slice(i + 1);
 }
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
@@ -57,13 +62,14 @@ md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
 const blank = (c: Token) => c.type === 'softbreak' || c.type === 'hardbreak' || (c.type === 'text' && !c.content.trim());
 const isEmbed = (c: Token) => c.type === 'image' && localPath(c.attrGet('src')) !== null;
 
-function soleLink(children: Token[]): { path: string; alt: string } | null {
+function soleLink(children: Token[]): { path: string; query: string; alt: string } | null {
   const real = children.filter((c) => !blank(c));
   if (real.length < 2 || real[0].type !== 'link_open' || real[real.length - 1].type !== 'link_close') return null;
   if (real.slice(1, -1).some((c) => c.type === 'link_open' || c.type === 'image')) return null;
-  const path = localPath(real[0].attrGet('href'));
+  const href = real[0].attrGet('href');
+  const path = localPath(href);
   if (path === null) return null;
-  return { path, alt: real.slice(1, -1).map((c) => c.content).join('') };
+  return { path, query: refQuery(href), alt:  real.slice(1, -1).map((c) => c.content).join('') };
 }
 
 export function segment(text: string): Segment[] {
@@ -78,10 +84,11 @@ export function segment(text: string): Segment[] {
     if (buf.length) html(md.renderer.render(buf, md.options, env));
     buf = [];
   };
-  const embed = (path: string, alt: string, link: boolean) => {
-    const n = seen.get(path) ?? 0;
-    seen.set(path, n + 1);
-    out.push({ kind: 'embed', key: `e:${path}:${n}`, path, alt, link });
+  const embed = (path: string, query: string, alt: string, link: boolean) => {
+    const id = query ? `${path}?${query}` : path;
+    const n = seen.get(id) ?? 0;
+    seen.set(id, n + 1);
+    out.push({ kind: 'embed', key: `e:${id}:${n}`, path, query, alt, link });
   };
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
@@ -99,7 +106,7 @@ export function segment(text: string): Segment[] {
       const sole = soleLink(children);
       if (children.some(isEmbed) || sole) {
         flush();
-        if (sole) embed(sole.path, sole.alt, true);
+        if (sole) embed(sole.path, sole.query, sole.alt, true);
         else {
           let run: Token[] = [];
           const push = () => {
@@ -109,7 +116,7 @@ export function segment(text: string): Segment[] {
           for (const c of children) {
             if (isEmbed(c)) {
               push();
-              embed(localPath(c.attrGet('src')) as string, c.children?.map((x) => x.content).join('') ?? '', false);
+              embed(localPath(c.attrGet('src')) as string, refQuery(c.attrGet('src')), c.children?.map((x) => x.content).join('') ?? '', false);
             } else run.push(c);
           }
           push();

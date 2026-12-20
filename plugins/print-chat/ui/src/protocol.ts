@@ -65,7 +65,7 @@ export type Env = { bash: boolean; server: boolean; version: string };
 
 export type PrintablesState = { connected: boolean; user?: string; url?: string; busy?: boolean; error?: string };
 
-export type FileKind = 'model' | 'image' | 'pdf' | 'other';
+export type FileKind = 'model' | 'gcode' | 'image' | 'pdf' | 'other';
 
 export type ToPlugin =
   | { t: 'hello' }
@@ -118,4 +118,5 @@ export type FromPlugin =
 
 export const UPLOAD_CHUNK = 4 * 1024 * 1024;
 export const MODEL_EXT = ['stl', '3mf', 'obj', 'ply', 'glb', 'gltf', 'step', 'stp'];
+export const GCODE_EXT = ['gcode', 'gcode.3mf'];
 export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg'];

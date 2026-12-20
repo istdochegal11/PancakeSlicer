@@ -13,7 +13,12 @@
     "skipLibCheck": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "paths": {
+      "@preview/*": ["../../../web/src/preview/*"],
+      "three": ["./node_modules/@types/three"],
+      "fflate": ["./node_modules/fflate"]
+    }
   },
   "include": ["src/**/*.ts", "src/**/*.vue"]
 }

@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { IMAGE_EXT, MODEL_EXT } from './protocol';
+import { GCODE_EXT, IMAGE_EXT, MODEL_EXT } from './protocol';
 import type { FileKind } from './protocol';
 
 export const now = ref(Date.now());
@@ -45,6 +45,7 @@ export function extOf(p: string) {
 export function kindOf(p: string): FileKind {
   const ext = extOf(p);
   if (MODEL_EXT.includes(ext)) return 'model';
+  if (GCODE_EXT.includes(ext)) return 'gcode';
   if (IMAGE_EXT.includes(ext)) return 'image';
   if (ext === 'pdf') return 'pdf';
   return 'other';

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TEX_WIDTH, type PreviewData } from './data';
+import { TEX_WIDTH, type PreviewData } from './preview-data';
 import { BLOCK, MoveType } from './format';
 
 const LOD_PIXEL = 0.2;

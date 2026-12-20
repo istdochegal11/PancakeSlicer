@@ -20,6 +20,7 @@ description: Slice, check and send a model to a printer with PancakeSlicer (prof
 - Always run `slice_inspect` afterwards and fix what it reports: floating islands or unsupported overhangs (supports, orientation), too short layer times on small parts (min layer time, cooling), adhesion (brim), temperature mismatches.
 - To verify applied slicer values (e.g. `layer_height`, `filament_max_volumetric_speed`, `nozzle_temperature`, `outer_wall_speed`), call MCP `get_job` with `settings=[...]` instead of grepping G-code.
 - `slice_render` (sheet, or a single layer) to look at critical layers yourself.
+- To show the user the slice, save it with `download_job` (e.g. `slices/<name>.gcode`) and embed it as a G-code preview. Its query parameters can point at what you want to show, such as a critical layer, the supports or an area seen from above.
 - Typical overrides: `enable_support`, `support_type`, `brim_type`/`brim_width`, `sparse_infill_density`, `wall_loops`, `layer_height`. Check names with `profile_search`.
 
 ## 4. Preflight and send
